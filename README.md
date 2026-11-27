@@ -6,6 +6,8 @@ A music player for your own Spotify account that you can restyle as much as you 
 
 Spotify redirect URI for the live app: `https://lewis82823-max.github.io/undertone/`
 
+Also in this repo: **Tidemark**, a live crypto market tracker, at https://lewis82823-max.github.io/undertone/tidemark/ (source in `tidemark/`). It has live prices, candlestick charts with indicators, order books, a heatmap, a portfolio tracker, price alerts, calculators, a DCA backtester and Bitcoin network stats. Data comes from the free public APIs of CoinGecko, Binance, alternative.me and mempool.space. It needs no keys and no server, and everything you enter stays in your browser.
+
 ## What you can customise
 
 - **Themes**: 8 presets, or "Follow system" for automatic light and dark. You can also edit every colour yourself.
