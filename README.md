@@ -1,1 +1,73 @@
-# undertone
+# Undertone
+
+A music player for your own Spotify account that you can restyle as much as you like. It's a single HTML file with no build step and no server code. Everything runs in your browser.
+
+**Live app:** https://lewis82823-max.github.io/undertone/
+
+Spotify redirect URI for the live app: `https://lewis82823-max.github.io/undertone/`
+
+## What you can customise
+
+- **Themes**: 8 presets, or "Follow system" for automatic light and dark. You can also edit every colour yourself.
+- **Accent from album art**: the accent colour changes to match whatever is playing.
+- **Fonts**: 6 pairings (Grotesk, Editorial, Rounded, Geometric, Terminal, Condensed).
+- **Shape**: corner roundness, square/rounded/circle artwork, and compact/cosy/roomy density.
+- **Layout**: sidebar on the left or right, player bar at the bottom or top, and a slim sidebar option.
+- **Now Playing screen**: Cover, Vinyl (a record that spins while playing), Ambient and Minimal styles.
+- **Home page**: show, hide and reorder sections.
+- **Effects**: album-art glow, film grain, and an option to turn animations off.
+- **Custom CSS** for anything else.
+- **Share a theme**: copy it as text and paste it into someone else's Undertone.
+- **Extras**: sleep timer, device switching (Spotify Connect), queue view, keyboard shortcuts.
+
+## Run it with your Spotify account
+
+### 1. Start it locally
+
+```bash
+cd undertone
+python3 -m http.server 8888 --bind 127.0.0.1
+```
+
+Open **http://127.0.0.1:8888**. Spotify doesn't accept `localhost` as a redirect address, so use `127.0.0.1`.
+
+### 2. Create a Spotify app (once)
+
+1. Go to https://developer.spotify.com/dashboard and choose **Create app**.
+2. Under **Redirect URIs**, add `http://127.0.0.1:8888/`. It must match exactly, including the trailing slash.
+3. Tick **Web API** and **Web Playback SDK**, then save.
+4. Copy the **Client ID**.
+5. New apps start in Development Mode, which only lets approved accounts sign in. If sign-in is refused, open the app's **User Management** page and add your Spotify email.
+
+### 3. Connect
+
+In Undertone, click **Connect Spotify**, paste the Client ID and approve the sign-in.
+
+## Hosting it online (optional)
+
+Put `index.html` on any static HTTPS host, such as GitHub Pages, Netlify or Cloudflare Pages. Then add that address (for example `https://you.github.io/undertone/`) as another Redirect URI in your Spotify app.
+
+## Good to know
+
+- **Playing music needs Spotify Premium.** This applies both to playing in the browser and to controlling other devices. Free accounts can still browse their library, search and save songs.
+- Your sign-in token and Client ID are kept only in your browser's local storage. Choose **Disconnect** from the account menu to clear them.
+- Spotify doesn't let apps access the audio itself, so there's no real audio visualiser or equaliser. The moving bars next to the playing song are only decoration.
+- Without a connected account, the app shows a sample library so you can try everything. The demo doesn't play any sound.
+
+## Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| Space | Play / pause |
+| ← / → | Seek back / forward 10 s |
+| Shift + ← / → | Previous / next track |
+| / | Search |
+| N | Now Playing screen |
+| , | Customise |
+| Esc | Close panels |
+
+## Files
+
+- `src/app.html` is the source.
+- `build.sh` wraps the source into a complete page, `index.html`.
+- `index.html` is the file you open or host.
