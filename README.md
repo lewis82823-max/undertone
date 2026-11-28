@@ -19,6 +19,8 @@ Also in this repo: **The Dark Side**, a free green-and-black OSINT toolkit, at h
 - **Toolkit**: tools that run in the browser and upload nothing: a Google dork builder, a decoder (Base64, hex, URL, JWT, ROT13 and more, plus a "magic" mode and MD5/SHA hashes), an IOC extractor that also reads defanged indicators, a photo EXIF and GPS reader, and a timestamp and X/Discord/TikTok/Instagram ID-to-date decoder.
 - **Case notes**: collect targets and notes while you work, then download them as Markdown. They're saved only in your browser.
 
+- **Profiles & cookies**: on the first visit a cookie banner lets people choose *Essential only* or *Memory* (remember favourites, folders and case notes on this device), and they can change it any time under **Cookie settings** in the footer. There are no ads, analytics or tracking. Anyone can create a **profile** with a name and password: its data is encrypted on the device (AES-256, with a key derived from the password using PBKDF2), with an optional "Keep me signed in for 30 days", plus export/import, change password and delete. Profiles never leave the device and there is no password reset. The code is in `darkside/boot.js` (storage, cookies, encryption) and `darkside/account.js` (the menus and dialogs).
+
 To add or change directory tools, edit `darkside/data.js`.
 
 ## What you can customise

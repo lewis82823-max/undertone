@@ -28,6 +28,10 @@
   </div>
 
   <div class="tools">
+    <div class="acct">
+      <button class="btn acct-btn" id="acctBtn" aria-haspopup="menu" aria-expanded="false">Sign in</button>
+      <div class="menu" id="acctMenu" role="menu" hidden></div>
+    </div>
     <button class="btn" id="favBtn" title="Favourites">★ <span id="favCount">0</span></button>
     <button class="btn icon" id="rainBtn" title="Toggle background animation" aria-label="Toggle background animation" aria-pressed="true"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="6" cy="7" r="2" fill="currentColor"/><circle cx="18" cy="6" r="2" fill="currentColor"/><circle cx="12" cy="17" r="2" fill="currentColor"/><path d="M6 7l12-1M6 7l6 10M18 6l-6 11" stroke="currentColor" stroke-width="1.3" fill="none"/></svg></button>
   </div>
@@ -150,7 +154,7 @@
 
 <footer class="ftr">
   <span>For lawful research, journalism and defence. Check each site's terms and your local laws before you use it. Nothing you type here leaves your browser unless you open a link.</span>
-  <span>Inspired by <a href="https://osintframework.com/" target="_blank" rel="noopener noreferrer">OSINT Framework</a>.</span>
+  <span><button class="link-btn" id="ckLink">Cookie settings</button> · Inspired by <a href="https://osintframework.com/" target="_blank" rel="noopener noreferrer">OSINT Framework</a>.</span>
 </footer>
 
 <dialog id="favDlg" class="dlg">
@@ -158,12 +162,19 @@
   <div id="favList"></div>
 </dialog>
 
+<dialog id="authDlg" class="dlg"></dialog>
+<dialog id="pwDlg" class="dlg"></dialog>
+<dialog id="cookieDlg" class="dlg"></dialog>
+<input type="file" id="importFile" accept="application/json,.json" hidden>
+
+<section class="cookie-bar" id="cookieBar" role="region" aria-label="Cookie consent" hidden>
+  <div class="ck-text"><b>Cookies, the honest version</b><span>No ads or tracking. Essential cookies keep the site and sign-in working. Allow <i>Memory</i> to have your favourites, folders and case notes remembered on this device.</span></div>
+  <div class="ck-btns"><button class="btn" data-ck="manage">Manage</button><button class="btn" data-ck="essential">Essential only</button><button class="btn go" data-ck="all">Accept all</button></div>
+</section>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="data.js"></script>
-<script src="app.js"></script>
-<script src="investigate.js"></script>
-<script src="toolkit.js"></script>
-<script src="shell.js"></script>
+<script src="boot.js"></script>
 </body>
 </html>

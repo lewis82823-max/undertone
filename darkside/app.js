@@ -4,7 +4,8 @@
 
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const store = {
+  // boot.js provides the real store (cookie consent + encrypted profiles); this is a fallback
+  const store = window.DS_STORE || {
     get(k, d) { try { const v = localStorage.getItem('darkside.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('darkside.' + k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
   };
