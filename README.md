@@ -12,6 +12,8 @@ Also in this repo: **Falcons Watch**, which tells you when Team Falcons play Cou
 
 Also in this repo: **Hatch**, idea agents that build you new TikTok account concepts, at https://lewis82823-max.github.io/undertone/hatch/ (source in `hatch/`). Pick a category, vibe or "faceless only" and five idea agents each return a full concept: a generated profile picture (download as PNG), username ideas, a bio, content pillars, the first 9 videos to post, a posting cadence and why the niche works. Save the ones you like. It runs entirely in your browser with no keys and no server.
 
+Also in this repo: **The Dark Side**, a green-and-black tree of free OSINT tools in the style of OSINT Framework, at https://lewis82823-max.github.io/undertone/darkside/ (source in `darkside/`). Click through about 195 resources in 22 categories (username, email, domain, IP, images, social networks, maps, public and business records, transport, threat intel, crypto and more) as a zoomable tree or a list. Search across every tool, star favourites and turn the code-rain background on or off. To add or change tools, edit `darkside/data.js`.
+
 ## What you can customise
 
 - **Themes**: 8 presets, or "Follow system" for automatic light and dark. You can also edit every colour yourself.

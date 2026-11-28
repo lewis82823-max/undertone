@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>The Dark Side</title>
+<meta name="description" content="A tree of free OSINT tools and resources, in green and black.">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23000'/%3E%3Ccircle cx='9' cy='16' r='3' fill='%2300ff66'/%3E%3Ccircle cx='23' cy='8' r='3' fill='%2300ff66'/%3E%3Ccircle cx='23' cy='24' r='3' fill='%2300ff66'/%3E%3Cpath d='M9 16C16 16 16 8 23 8M9 16C16 16 16 24 23 24' stroke='%2300ff66' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Share+Tech+Mono&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="rain" aria-hidden="true"></canvas>
+
+<header class="hdr">
+  <a class="brand" href="./" aria-label="The Dark Side home">
+    <span class="brand-mark" aria-hidden="true">&gt;_</span>
+    <span class="brand-name" data-text="THE DARK SIDE">THE DARK SIDE</span>
+  </a>
+  <span class="hdr-sub" id="stats">OSINT resource tree</span>
+
+  <div class="search">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+    <input id="q" type="search" placeholder="Search tools…  ( / )" autocomplete="off" spellcheck="false" aria-label="Search tools">
+  </div>
+
+  <div class="tools">
+    <div class="seg" role="tablist" aria-label="View">
+      <button role="tab" id="viewTree" aria-selected="true">Tree</button>
+      <button role="tab" id="viewList" aria-selected="false">List</button>
+    </div>
+    <button class="btn" id="expandAll" title="Expand everything">Expand all</button>
+    <button class="btn" id="collapseAll" title="Collapse to categories">Collapse</button>
+    <button class="btn" id="favBtn" title="Favourites">★ <span id="favCount">0</span></button>
+    <button class="btn icon" id="rainBtn" title="Toggle code rain" aria-pressed="true">≋</button>
+  </div>
+</header>
+
+<div class="legend" aria-label="Legend">
+  <span><b class="flag">T</b> install &amp; run locally</span>
+  <span><b class="flag">D</b> Google dork</span>
+  <span><b class="flag">R</b> registration needed</span>
+  <span><b class="flag">M</b> edit URL by hand</span>
+  <span class="hint" id="hint">Click a node to open it · drag to pan · Ctrl + scroll or pinch to zoom</span>
+</div>
+
+<main id="stage">
+  <section id="treeView" class="tree-view">
+    <svg id="svg" role="tree" aria-label="OSINT resource tree"><g id="vp"><g id="links"></g><g id="nodes"></g></g></svg>
+    <div class="zoom">
+      <button class="btn icon" id="zIn" title="Zoom in">+</button>
+      <button class="btn icon" id="zOut" title="Zoom out">−</button>
+      <button class="btn icon" id="zFit" title="Fit to screen">⤢</button>
+    </div>
+  </section>
+  <section id="listView" class="list-view" hidden></section>
+  <p id="empty" class="empty" hidden>No tools match that search.</p>
+</main>
+
+<footer class="ftr">
+  <span>For lawful research, journalism and defence. Check each site's terms and your local laws before you use it. Links open in a new tab, and nothing you do here leaves your browser.</span>
+  <span>Inspired by <a href="https://osintframework.com/" target="_blank" rel="noopener noreferrer">OSINT Framework</a>.</span>
+</footer>
+
+<dialog id="favDlg" class="dlg">
+  <div class="dlg-head"><h2>Favourites</h2><button class="btn icon" id="favClose" aria-label="Close">✕</button></div>
+  <div id="favList"></div>
+</dialog>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
