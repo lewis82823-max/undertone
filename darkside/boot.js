@@ -230,6 +230,77 @@
   window.DS_AUTH = auth;
   window.DS_CONSENT = { get: () => consent, set: setConsent, memoryAllowed, wipeDevice };
 
+  /* ---------- site config (edited by the owner in admin.html) ---------- */
+  const DEFAULT_CONFIG = {
+    site: {}, announcement: { on: false }, maintenance: { on: false },
+    features: { investigate: true, viral: true, toolkit: true, case: true, profiles: true, background: true },
+    appearance: { defaultView: 'auto' }
+  };
+  const isOwnerDevice = !!ls.get('dsx.admin');
+  const hexRgb = (h) => { const m = /^#?([0-9a-f]{6})$/i.exec(h || ''); if (!m) return null; const n = parseInt(m[1], 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255].join(','); };
+  function loadConfig() {
+    return fetch('config.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}))
+      .then((c) => {
+        const cfg = {};
+        Object.keys(DEFAULT_CONFIG).forEach((k) => { cfg[k] = Object.assign({}, DEFAULT_CONFIG[k], c[k] || {}); });
+        return cfg;
+      });
+  }
+  function applyConfig(cfg) {
+    window.DS_CONFIG = cfg;
+    const root = document.documentElement.style;
+    const a = hexRgb(cfg.appearance.accent), b = hexRgb(cfg.appearance.accent2);
+    if (a) root.setProperty('--acc-rgb', a);
+    if (b) root.setProperty('--acc2-rgb', b);
+    const S = cfg.site;
+    if (S.title) document.title = S.title;
+    if (S.description) { const m = document.querySelector('meta[name=description]'); if (m) m.content = S.description; }
+    if (S.name) { const n = document.querySelector('.brand-name'); if (n) n.textContent = S.name; }
+    if (S.footer) { const f = document.querySelector('.ftr span'); if (f) f.textContent = S.footer; }
+    // features: hide tabs and their panes
+    const F = cfg.features;
+    ['investigate', 'viral', 'toolkit', 'case'].forEach((k) => {
+      if (F[k] !== false) return;
+      document.querySelectorAll(`[data-mode="${k}"]`).forEach((el) => el.remove());
+      const pane = document.querySelector(`[data-pane="${k}"]`); if (pane) pane.dataset.disabled = '1';
+    });
+    if (F.profiles === false) { const a2 = document.querySelector('.acct'); if (a2) a2.remove(); }
+    if (F.background === false) { const r = document.getElementById('rainBtn'); if (r) r.remove(); document.body.classList.add('no-rain'); }
+    // owner link in the footer, only on the owner's device
+    if (isOwnerDevice) { const f = document.querySelector('.ftr span:last-child'); if (f) f.insertAdjacentHTML('afterbegin', '<a href="admin.html" class="owner-link">Admin</a> · '); }
+    // announcement
+    const A = cfg.announcement;
+    let dismissed = null; try { dismissed = localStorage.getItem('dsx.ann') || sessionStorage.getItem('dsx.ann'); } catch (e) { /* ignore */ }
+    if (A.on && A.text && String(A.id) !== dismissed) {
+      const bar = document.createElement('div');
+      bar.className = 'announce ' + (['info', 'success', 'warn', 'alert'].includes(A.style) ? A.style : 'info');
+      bar.setAttribute('role', 'status');
+      const t = document.createElement('span'); t.textContent = A.text; bar.appendChild(t);
+      if (A.link && /^https?:\/\//i.test(A.link)) { const l = document.createElement('a'); l.href = A.link; l.target = '_blank'; l.rel = 'noopener noreferrer'; l.textContent = A.linkText || 'Learn more'; bar.appendChild(l); }
+      if (A.dismissible !== false) {
+        const x = document.createElement('button'); x.className = 'ann-x'; x.setAttribute('aria-label', 'Dismiss'); x.textContent = '✕';
+        x.onclick = () => { bar.remove(); try { (memoryAllowed() ? localStorage : sessionStorage).setItem('dsx.ann', String(A.id)); } catch (e) { /* ignore */ } };
+        bar.appendChild(x);
+      }
+      document.body.insertBefore(bar, document.querySelector('.hdr'));
+    }
+    // maintenance
+    if (cfg.maintenance.on) {
+      if (isOwnerDevice) {
+        const n = document.createElement('div'); n.className = 'announce warn'; n.textContent = 'Maintenance mode is ON. Visitors see a maintenance page; you can see the site because this is your owner device.';
+        document.body.insertBefore(n, document.body.firstChild);
+      } else {
+        document.body.innerHTML = '';
+        const m = document.createElement('main'); m.className = 'maint';
+        const h = document.createElement('h1'); h.textContent = S.name || 'The Dark Side';
+        const p = document.createElement('p'); p.textContent = cfg.maintenance.message || 'Down for maintenance. Back soon.';
+        m.append(h, p); document.body.appendChild(m);
+        return false;
+      }
+    }
+    return true;
+  }
+
   /* ---------- load the app ---------- */
   const SCRIPTS = ['app.js', 'investigate.js', 'viral.js', 'toolkit.js', 'shell.js', 'account.js'];
   const load = (src) => new Promise((res, rej) => {
@@ -237,8 +308,11 @@
     s.src = src; s.onload = res; s.onerror = () => rej(new Error('Failed to load ' + src));
     document.body.appendChild(s);
   });
-  (window.crypto && crypto.subtle ? restore() : Promise.resolve())
+  let run = true;
+  loadConfig()
+    .then((cfg) => { run = applyConfig(cfg); })
+    .then(() => (run && window.crypto && crypto.subtle ? restore() : null))
     .catch(() => {})
-    .then(() => SCRIPTS.reduce((p, s) => p.then(() => load(s)), Promise.resolve()))
+    .then(() => (run ? SCRIPTS.reduce((p, s) => p.then(() => load(s)), Promise.resolve()) : null))
     .catch((e) => { document.body.insertAdjacentHTML('beforeend', `<p style="position:fixed;bottom:60px;left:16px;color:#ff6b81">${e.message}</p>`); });
 })();

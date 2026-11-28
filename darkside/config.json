@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "site": {
+    "name": "The Dark Side",
+    "title": "The Dark Side",
+    "description": "Free OSINT toolkit: 455 tools in a zoomable tree, one-box investigations, viral-post checks, in-browser decoders, EXIF reader and case notes.",
+    "footer": "For lawful research, journalism and defence. Check each site's terms and your local laws before you use it. Nothing you type here leaves your browser unless you open a link."
+  },
+  "announcement": {
+    "on": false,
+    "id": 1,
+    "text": "",
+    "link": "",
+    "linkText": "",
+    "style": "info",
+    "dismissible": true
+  },
+  "maintenance": {
+    "on": false,
+    "message": "The Dark Side is getting an upgrade. Back very soon."
+  },
+  "features": {
+    "investigate": true,
+    "viral": true,
+    "toolkit": true,
+    "case": true,
+    "profiles": true,
+    "background": true
+  },
+  "appearance": {
+    "accent": "#00ff88",
+    "accent2": "#33e1ff",
+    "defaultView": "auto"
+  }
+}

@@ -41,7 +41,8 @@
   const expanded = new Set(store.get('open', [root.path]).filter((p) => byPath.has(p)));
   expanded.add(root.path);
   const favs = new Set(store.get('favs', []).filter((u) => leafUrls.has(u)));
-  let view = store.get('view', null) || (window.innerWidth < 700 ? 'list' : 'tree');
+  const dv = (window.DS_CONFIG && window.DS_CONFIG.appearance.defaultView) || 'auto';
+  let view = store.get('view', null) || (dv === 'tree' || dv === 'list' ? dv : (window.innerWidth < 700 ? 'list' : 'tree'));
   let query = '';
   let keep = null;     // Set of nodes kept by the current search
   let hits = null;     // Set of nodes that match directly
@@ -414,6 +415,8 @@
     last = t;
     rc.clearRect(0, 0, W, H);
     const L = 140, L2 = L * L;
+    const cs = getComputedStyle(document.documentElement);
+    const A = cs.getPropertyValue('--acc-rgb').trim() || '0,255,136', B = cs.getPropertyValue('--acc2-rgb').trim() || '51,225,255';
     for (const p of pts) {
       p.x += p.vx; p.y += p.vy;
       if (p.x < -20) p.x = W + 20; else if (p.x > W + 20) p.x = -20;
@@ -425,19 +428,19 @@
       for (let j = i + 1; j < pts.length; j++) {
         const b = pts[j], dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy;
         if (d2 < L2) {
-          rc.strokeStyle = `rgba(0,255,136,${(1 - d2 / L2) * 0.22})`;
+          rc.strokeStyle = `rgba(${A},${(1 - d2 / L2) * 0.22})`;
           rc.beginPath(); rc.moveTo(a.x, a.y); rc.lineTo(b.x, b.y); rc.stroke();
         }
       }
       const mx = a.x - mouse.x, my = a.y - mouse.y, md = mx * mx + my * my;
       if (md < 180 * 180) {
-        rc.strokeStyle = `rgba(51,225,255,${(1 - md / 32400) * 0.35})`;
+        rc.strokeStyle = `rgba(${B},${(1 - md / 32400) * 0.35})`;
         rc.beginPath(); rc.moveTo(a.x, a.y); rc.lineTo(mouse.x, mouse.y); rc.stroke();
       }
     }
     for (const p of pts) {
-      rc.fillStyle = p.hub ? 'rgba(51,225,255,.9)' : 'rgba(0,255,136,.75)';
-      rc.shadowColor = p.hub ? '#33e1ff' : '#00ff88';
+      rc.fillStyle = p.hub ? `rgba(${B},.9)` : `rgba(${A},.75)`;
+      rc.shadowColor = p.hub ? `rgb(${B})` : `rgb(${A})`;
       rc.shadowBlur = p.hub ? 12 : 6;
       rc.beginPath(); rc.arc(p.x, p.y, p.hub ? p.r + 1.2 : p.r, 0, Math.PI * 2); rc.fill();
     }

@@ -22,7 +22,9 @@ Also in this repo: **The Dark Side**, a free green-and-black OSINT toolkit, at h
 
 - **Profiles & cookies**: on the first visit a cookie banner lets people choose *Essential only* or *Memory* (remember favourites, folders and case notes on this device), and they can change it any time under **Cookie settings** in the footer. There are no ads, analytics or tracking. Anyone can create a **profile** with a name and password: its data is encrypted on the device (AES-256, with a key derived from the password using PBKDF2), with an optional "Keep me signed in for 30 days", plus export/import, change password and delete. Profiles never leave the device and there is no password reset. The code is in `darkside/boot.js` (storage, cookies, encryption) and `darkside/account.js` (the menus and dialogs).
 
-To add or change directory tools, edit `darkside/data.js`.
+- **Owner Console** (`darkside/admin.html`, owner only): post an announcement banner, switch on maintenance mode, edit the site name, title, description and footer, turn tabs and features on or off, change the accent colours, add/edit/reorder/delete directory tools, restore earlier versions, and watch deploys. Settings live in `darkside/config.json`, which every visitor's browser loads. Because the site has no server, access is protected by GitHub: unlocking needs a fine-grained GitHub token belonging to the repository owner (Contents: read and write, Actions: read). The token is stored only on the owner's device, encrypted with the admin password, and each change is committed to `main`, which redeploys the site.
+
+To add or change directory tools, use the Owner Console or edit `darkside/data.js`.
 
 ## What you can customise
 
