@@ -21,9 +21,10 @@
     } else {
       n.url = arr[1];
       n.flags = arr[2] || '';
+      n.desc = arr[3] || '';
       try { n.host = new URL(n.url).hostname.replace(/^www\./, ''); } catch (e) { n.host = ''; }
     }
-    n.hay = (n.name + ' ' + (n.url || '')).toLowerCase();
+    n.hay = (n.name + ' ' + (n.url || '') + ' ' + (n.desc || '')).toLowerCase();
     all.push(n);
     return n;
   }
@@ -146,7 +147,7 @@
       const tr = `transform="translate(${n.x},${n.y})"`;
       const c = `<circle r="${n.depth === 0 ? 6 : R}"/>`;
       if (n.url) {
-        N += `<g class="node ${cls}${fresh(n)}" ${tr} role="treeitem"><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer"><title>${esc(n.url)}</title>${c}${label}</a></g>`;
+        N += `<g class="node ${cls}${fresh(n)}" ${tr} role="treeitem"><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer"><title>${esc(n.desc ? n.desc + '\n' + n.url : n.url)}</title>${c}${label}</a></g>`;
       } else {
         N += `<g class="node ${cls}${isHit ? ' hitnode' : ''}${fresh(n)}" ${tr} data-id="${n.id}" role="treeitem" tabindex="0" aria-expanded="${isOpen(n)}">${c}${label}</g>`;
       }
@@ -278,6 +279,7 @@
     return `<div class="row lf"><button class="fav" data-url="${esc(n.url)}" aria-pressed="${on}" aria-label="${on ? 'Remove from' : 'Add to'} favourites">${on ? '★' : '☆'}</button>` +
       `<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${mark(n.name)}</a>${flagsHtml(n.flags)}` +
       (showPath ? `<span class="path">${esc(n.parent.path.split('/').slice(1).join(' › '))}</span>` : '') +
+      (n.desc ? `<span class="desc">${mark(n.desc)}</span>` : '') +
       `<span class="host">${esc(n.host)}</span></div>`;
   }
   function renderList() {
@@ -366,10 +368,10 @@
   let qTimer = 0;
   $('#q').addEventListener('input', (e) => {
     clearTimeout(qTimer);
-    qTimer = setTimeout(() => { query = e.target.value; applySearch(); render(); }, 120);
+    qTimer = setTimeout(() => { query = e.target.value; applySearch(); if (DS.onSearch) DS.onSearch(query); render(); }, 120);
   });
   $('#q').addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { e.target.value = ''; query = ''; applySearch(); render(); e.target.blur(); }
+    if (e.key === 'Escape') { e.target.value = ''; query = ''; applySearch(); if (DS.onSearch) DS.onSearch(''); render(); e.target.blur(); }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName) && !$('#favDlg').open) { e.preventDefault(); $('#q').focus(); }
@@ -379,6 +381,9 @@
 
   let rT = 0;
   window.addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(() => { if (view === 'tree') fit(); }, 150); });
+
+  // shared with shell.js, investigate.js and toolkit.js
+  const DS = window.DS = { $, esc, store, render: () => render(), get query() { return query; } };
 
   saveFavs();
   render();
