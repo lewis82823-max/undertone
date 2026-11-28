@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hatch</title>
+<meta name="description" content="Idea agents that build you new TikTok account concepts: profile picture, username, bio and what to post.">
+<meta name="theme-color" content="#0d0b14">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23fe2c55'/%3E%3Cpath d='M16 7c3 3 5 6 5 9a5 5 0 0 1-10 0c0-3 2-6 5-9z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script>try{var t=localStorage.getItem('hatch.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<header class="hdr">
+  <div class="wrap hdr-row">
+    <a class="brand" href="./" aria-label="Hatch home">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c3.6 3.4 6 7 6 10.5a6 6 0 0 1-12 0C6 10 8.4 6.4 12 3z" fill="currentColor"/></svg>
+      Hatch
+    </a>
+    <span class="hdr-sub">TikTok account ideas, hatched by your agents</span>
+    <div class="hdr-tools">
+      <button class="iconbtn" id="savedBtn" title="Saved ideas" aria-label="Saved ideas">
+        <svg class="i" viewBox="0 0 24 24"><path d="M12 20s-7-4.5-7-9a4 4 0 0 1 7-2 4 4 0 0 1 7 2c0 4.5-7 9-7 9z"/></svg>
+        <span class="count" id="savedCount" hidden>0</span>
+      </button>
+      <button class="iconbtn" id="themeBtn" title="Toggle theme" aria-label="Toggle theme"><svg class="i" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="controls" id="controls">
+    <div class="ctl-row">
+      <label class="field"><span>Category</span>
+        <select class="sel" id="catSel"><option value="">All categories</option></select>
+      </label>
+      <label class="field"><span>Vibe</span>
+        <select class="sel" id="vibeSel">
+          <option value="">Any vibe</option>
+          <option value="aesthetic">Aesthetic</option>
+          <option value="funny">Funny</option>
+          <option value="educational">Educational</option>
+          <option value="cozy">Cozy</option>
+          <option value="high-energy">High-energy</option>
+        </select>
+      </label>
+      <label class="field"><span>How many</span>
+        <select class="sel" id="countSel"><option value="3" selected>3 ideas</option><option value="4">4 ideas</option><option value="6">6 ideas</option></select>
+      </label>
+      <label class="check"><input type="checkbox" id="facelessChk"><span></span> Faceless only</label>
+      <button class="btn primary" id="genBtn">
+        <svg class="i" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/></svg>
+        Send the agents
+      </button>
+    </div>
+    <p class="hint" id="hint">Five idea agents, each with their own eye. Pick a lane or leave it open — hit <b>Send the agents</b> and they come back with full account concepts.</p>
+  </section>
+
+  <section class="results" id="results" aria-live="polite"></section>
+  <div class="loadmore" id="loadMoreWrap" hidden><button class="btn" id="moreBtn">More ideas</button></div>
+</main>
+
+<footer class="ftr wrap">
+  <span class="muted">Hatch invents concepts to riff on — check that a handle is free on TikTok before you commit, and make the content your own.</span>
+</footer>
+
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
