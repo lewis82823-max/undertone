@@ -23,7 +23,7 @@
   const MODES = ['directory', 'investigate', 'viral', 'toolkit', 'case'];
   let mode = null;
   function setMode(m, keepHash) {
-    if (!MODES.includes(m)) m = 'directory';
+    if (!MODES.includes(m) || !document.querySelector(`[data-pane="${m}"]:not([data-disabled])`)) m = 'directory';
     const changed = m !== mode;
     mode = m;
     document.querySelectorAll('.pane').forEach((p) => { p.hidden = p.dataset.pane !== m; });
