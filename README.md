@@ -14,8 +14,9 @@ Also in this repo: **Hatch**, idea agents that build you new TikTok account conc
 
 Also in this repo: **The Dark Side**, a free green-and-black OSINT toolkit, at https://lewis82823-max.github.io/undertone/darkside/ (source in `darkside/`). It has four parts:
 
-- **Directory**: 440+ tools in 33 categories, each with a one-line description, as a zoomable tree or a list. Search covers names, descriptions and links, and you can star favourites.
+- **Directory**: 455 tools in 34 categories, each with a one-line description, as a zoomable tree or a list. Search covers names, descriptions and links, and you can star favourites.
 - **Investigate**: paste a username, email, domain, IP, phone number, URL, image link, crypto wallet, file hash or name. It detects the type and builds ready-made searches across dozens of services, with pivots (email → username and domain, URL → domain) and shareable links like `#investigate=example.com`.
+- **Viral**: trending boards for Google, X, TikTok, YouTube, Reddit, Spotify, Twitch, GitHub and more; a box to follow any hashtag or topic across every platform; and a viral-post checker. Paste an X, TikTok, Instagram, YouTube or Reddit link to see when it was really posted (decoded from the post ID), archive it, reverse-search its thumbnail or frames, find who's sharing it and search fact-checkers.
 - **Toolkit**: tools that run in the browser and upload nothing: a Google dork builder, a decoder (Base64, hex, URL, JWT, ROT13 and more, plus a "magic" mode and MD5/SHA hashes), an IOC extractor that also reads defanged indicators, a photo EXIF and GPS reader, and a timestamp and X/Discord/TikTok/Instagram ID-to-date decoder.
 - **Case notes**: collect targets and notes while you work, then download them as Markdown. They're saved only in your browser.
 

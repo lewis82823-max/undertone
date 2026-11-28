@@ -41,6 +41,7 @@
   <div class="tab-list" role="tablist">
     <a role="tab" href="#directory" data-mode="directory">Directory</a>
     <a role="tab" href="#investigate" data-mode="investigate">Investigate</a>
+    <a role="tab" href="#viral" data-mode="viral">Viral <span class="live-dot" aria-hidden="true"></span></a>
     <a role="tab" href="#toolkit" data-mode="toolkit">Toolkit</a>
     <a role="tab" href="#case" data-mode="case">Case notes <span class="badge" id="caseCount" hidden>0</span></a>
   </div>
@@ -109,6 +110,9 @@
       <div id="invOut"></div>
     </div>
   </section>
+
+  <!-- VIRAL (filled by viral.js) -->
+  <section class="pane scroll" id="pane-viral" data-pane="viral" hidden></section>
 
   <!-- TOOLKIT -->
   <section class="pane scroll" id="pane-toolkit" data-pane="toolkit" hidden>

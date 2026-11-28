@@ -231,7 +231,7 @@
   window.DS_CONSENT = { get: () => consent, set: setConsent, memoryAllowed, wipeDevice };
 
   /* ---------- load the app ---------- */
-  const SCRIPTS = ['app.js', 'investigate.js', 'toolkit.js', 'shell.js', 'account.js'];
+  const SCRIPTS = ['app.js', 'investigate.js', 'viral.js', 'toolkit.js', 'shell.js', 'account.js'];
   const load = (src) => new Promise((res, rej) => {
     const s = document.createElement('script');
     s.src = src; s.onload = res; s.onerror = () => rej(new Error('Failed to load ' + src));

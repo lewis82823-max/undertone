@@ -20,7 +20,7 @@
   };
 
   /* ---------- modes ---------- */
-  const MODES = ['directory', 'investigate', 'toolkit', 'case'];
+  const MODES = ['directory', 'investigate', 'viral', 'toolkit', 'case'];
   let mode = null;
   function setMode(m, keepHash) {
     if (!MODES.includes(m)) m = 'directory';

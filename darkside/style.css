@@ -303,6 +303,29 @@ label.ck-row{cursor:pointer}
 .ck-details ul{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:12.5px}
 .ck-details li{margin:3px 0}
 
+/* ===== viral ===== */
+.live-dot{width:7px;height:7px;border-radius:50%;background:#ff4d6a;box-shadow:0 0 0 0 rgba(255,77,106,.6);animation:pulse 1.8s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 7px rgba(255,77,106,0)}100%{box-shadow:0 0 0 0 rgba(255,77,106,0)}}
+.viral-top{display:grid;grid-template-columns:1.4fr 1fr;gap:12px}
+.viral-top .btn.go{height:40px}
+.sec{margin:34px 0 4px;font:600 20px var(--head);color:#fff}
+.sec-sub{margin:0 0 12px}
+.boards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.board-h{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.board-h h3{margin:0}
+.board-ic{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:rgba(0,255,136,.1);color:var(--green);font-weight:700}
+.board ul{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.board a{display:block;padding:8px 10px;border-radius:10px;text-decoration:none;transition:background .15s}
+.board a b{display:block;color:var(--text);font-weight:600}
+.board a span{color:var(--faint);font-size:12px}
+.board a:hover{background:rgba(0,255,136,.08)}
+.board a:hover b{color:var(--green)}
+.grp .tip{padding:7px 10px}
+.sift{margin:8px 0 0;padding:0;list-style:none;counter-reset:s;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.sift li{counter-increment:s;position:relative;padding:16px 16px 16px 54px;border:1px solid var(--line-2);border-radius:var(--r);background:rgba(255,255,255,.025);color:var(--muted)}
+.sift li::before{content:counter(s);position:absolute;left:16px;top:14px;display:grid;place-items:center;width:26px;height:26px;border-radius:8px;background:var(--grad);color:#00170d;font-weight:700}
+.sift b{color:#fff}
+
 @media (max-width:760px){
   .hdr{gap:10px}
   .hdr-sub{display:none}
@@ -322,6 +345,7 @@ label.ck-row{cursor:pointer}
   .row .desc{display:none}
   .groups{grid-template-columns:1fr}
   .acct-name{display:none}
+  .viral-top{grid-template-columns:1fr}
   .acct-btn{width:34px;padding:0;justify-content:center}
   .acct-btn .avatar{margin:0}
   .cookie-bar{flex-direction:column;align-items:stretch;bottom:10px}

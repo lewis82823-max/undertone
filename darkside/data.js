@@ -453,6 +453,31 @@ window.DARKSIDE_DATA = ["The Dark Side", [
     ["waybackurls", "https://github.com/tomnomnom/waybackurls", "T", "List every archived URL for a domain"],
     ["gau", "https://github.com/lc/gau", "T", "Gather known URLs from several archives"]
   ]],
+  ["Viral & Trends", [
+    ["Trending Now", [
+      ["Google Trends: trending now", "https://trends.google.com/trending", "", "Live searches spiking by country"],
+      ["X Explore: trending", "https://x.com/explore/tabs/trending", "R", "Official X trending list"],
+      ["Trends24", "https://trends24.in/", "", "X trends by country, hour by hour"],
+      ["GetDayTrends", "https://getdaytrends.com/", "", "X trends with tweet volumes"],
+      ["TikTok Creative Center", "https://ads.tiktok.com/business/creativecenter/trends/hashtag/pc/en", "", "Fastest-growing TikTok hashtags"],
+      ["YouTube Charts", "https://charts.youtube.com/", "", "Top videos, songs and artists"],
+      ["Reddit: popular", "https://www.reddit.com/r/popular/", "", "What's hot across Reddit"],
+      ["Spotify Charts", "https://charts.spotify.com/", "", "Viral and top songs by country"],
+      ["Wikipedia Topviews", "https://pageviews.wmcloud.org/topviews/", "", "Most-read Wikipedia pages"],
+      ["Exploding Topics", "https://explodingtopics.com/", "", "Topics growing before they peak"],
+      ["GitHub trending", "https://github.com/trending", "", "Repos blowing up today"]
+    ]],
+    ["Memes & Culture", [
+      ["Know Your Meme", "https://knowyourmeme.com/", "", "Origins of memes and viral moments"],
+      ["Social Blade", "https://socialblade.com/", "", "Creators growing fastest"]
+    ]],
+    ["Verify Viral Posts", [
+      ["InVID-WeVerify plugin", "https://www.invid-project.eu/tools-and-services/invid-verification-plugin/", "", "Check viral videos frame by frame"],
+      ["Google Fact Check Explorer", "https://toolbox.google.com/factcheck/explorer", "", "Has this claim been checked?"],
+      ["Lead Stories", "https://leadstories.com/", "", "Fact-checks of trending hoaxes"],
+      ["News Literacy Project: RumorGuard", "https://www.rumorguard.org/", "", "Viral rumours, explained"]
+    ]]
+  ]],
   ["Fact-checking & Verification", [
     ["Google Fact Check Explorer", "https://toolbox.google.com/factcheck/explorer", "", "Search fact-checks worldwide"],
     ["Snopes", "https://www.snopes.com/", "", "Rumours and hoaxes"],
