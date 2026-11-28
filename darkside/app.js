@@ -74,9 +74,9 @@
     if (w == null) { ctx.font = font; w = ctx.measureText(s).width; wCache.set(key, w); }
     return w;
   }
-  const F_NODE = '13px "JetBrains Mono", monospace';
-  const F_ROOT = '18px "Share Tech Mono", monospace';
-  const F_FLAG = '11px "JetBrains Mono", monospace';
+  const F_NODE = '500 13px Inter, system-ui, sans-serif';
+  const F_ROOT = '600 19px "Space Grotesk", system-ui, sans-serif';
+  const F_FLAG = '600 11px Inter, system-ui, sans-serif';
   function labelW(n) {
     let w = textW(n.name, n.depth === 0 ? F_ROOT : F_NODE);
     if (n.flags) w += 6 + textW('(' + n.flags + ')', F_FLAG);
@@ -288,7 +288,7 @@
       const open = isOpen(n);
       const ks = kids(n);
       return `<li><div class="row br" data-path="${esc(n.path)}" role="button" tabindex="0" aria-expanded="${open}">` +
-        `<span class="tg">${open ? '▾' : '▸'}</span><span class="n">${mark(n.name)}</span><span class="ct">${n.leaves}</span></div>` +
+        `<span class="tg${open ? ' open' : ''}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="n">${mark(n.name)}</span><span class="ct">${n.leaves}</span></div>` +
         (open && ks.length ? `<ul>${ks.map(li).join('')}</ul>` : '') + '</li>';
     };
     const top = kids(root);
@@ -389,36 +389,64 @@
   render();
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { wCache.clear(); if (view === 'tree') render(); });
 
-  /* ---------- code rain ---------- */
+  /* ---------- background: drifting node network ---------- */
   const cv = $('#rain'), rc = cv.getContext('2d');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let rainOn = store.get('rain', !reduce);
-  const glyphs = 'アイウエオカキクケコサシスセソタチツテトナニヌネノ0123456789ABCDEF<>/\\{}[]$#';
-  const FS = 16;
-  let drops = [], last = 0, raf = 0;
+  let rainOn = store.get('fx', !reduce);
+  let pts = [], last = 0, raf = 0, W = 0, H = 0, dpr = 1;
+  const mouse = { x: -1e4, y: -1e4 };
   function sizeRain() {
-    cv.width = innerWidth; cv.height = innerHeight;
-    drops = Array.from({ length: Math.ceil(cv.width / FS) }, () => Math.random() * -cv.height / FS);
-    rc.fillStyle = '#000'; rc.fillRect(0, 0, cv.width, cv.height);
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = innerWidth; H = innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr;
+    rc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const n = Math.min(110, Math.round((W * H) / 16000));
+    pts = Array.from({ length: n }, () => ({
+      x: Math.random() * W, y: Math.random() * H,
+      vx: (Math.random() - 0.5) * 0.25, vy: (Math.random() - 0.5) * 0.25,
+      r: Math.random() * 1.6 + 0.6, hub: Math.random() < 0.08
+    }));
   }
   function tick(t) {
     raf = requestAnimationFrame(tick);
-    if (t - last < 55) return;
+    if (t - last < 33) return;
     last = t;
-    rc.fillStyle = 'rgba(0,0,0,0.09)';
-    rc.fillRect(0, 0, cv.width, cv.height);
-    rc.font = FS + 'px "JetBrains Mono", monospace';
-    for (let i = 0; i < drops.length; i++) {
-      const y = drops[i] * FS;
-      rc.fillStyle = Math.random() < 0.04 ? '#d8ffe4' : '#00ff66';
-      rc.fillText(glyphs[(Math.random() * glyphs.length) | 0], i * FS, y);
-      if (y > cv.height && Math.random() > 0.975) drops[i] = 0;
-      drops[i]++;
+    rc.clearRect(0, 0, W, H);
+    const L = 140, L2 = L * L;
+    for (const p of pts) {
+      p.x += p.vx; p.y += p.vy;
+      if (p.x < -20) p.x = W + 20; else if (p.x > W + 20) p.x = -20;
+      if (p.y < -20) p.y = H + 20; else if (p.y > H + 20) p.y = -20;
     }
+    rc.lineWidth = 1;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      for (let j = i + 1; j < pts.length; j++) {
+        const b = pts[j], dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy;
+        if (d2 < L2) {
+          rc.strokeStyle = `rgba(0,255,136,${(1 - d2 / L2) * 0.22})`;
+          rc.beginPath(); rc.moveTo(a.x, a.y); rc.lineTo(b.x, b.y); rc.stroke();
+        }
+      }
+      const mx = a.x - mouse.x, my = a.y - mouse.y, md = mx * mx + my * my;
+      if (md < 180 * 180) {
+        rc.strokeStyle = `rgba(51,225,255,${(1 - md / 32400) * 0.35})`;
+        rc.beginPath(); rc.moveTo(a.x, a.y); rc.lineTo(mouse.x, mouse.y); rc.stroke();
+      }
+    }
+    for (const p of pts) {
+      rc.fillStyle = p.hub ? 'rgba(51,225,255,.9)' : 'rgba(0,255,136,.75)';
+      rc.shadowColor = p.hub ? '#33e1ff' : '#00ff88';
+      rc.shadowBlur = p.hub ? 12 : 6;
+      rc.beginPath(); rc.arc(p.x, p.y, p.hub ? p.r + 1.2 : p.r, 0, Math.PI * 2); rc.fill();
+    }
+    rc.shadowBlur = 0;
   }
+  window.addEventListener('pointermove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; }, { passive: true });
+  document.addEventListener('pointerleave', () => { mouse.x = mouse.y = -1e4; });
   function setRain(on) {
     rainOn = on;
-    store.set('rain', on);
+    store.set('fx', on);
     document.body.classList.toggle('no-rain', !on);
     $('#rainBtn').setAttribute('aria-pressed', on);
     cancelAnimationFrame(raf);
