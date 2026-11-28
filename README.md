@@ -8,6 +8,8 @@ Spotify redirect URI for the live app: `https://lewis82823-max.github.io/underto
 
 Also in this repo: **Tidemark**, a live crypto market tracker, at https://lewis82823-max.github.io/undertone/tidemark/ (source in `tidemark/`). It has live prices, candlestick charts with indicators, order books, a heatmap, a portfolio tracker, price alerts, calculators, a DCA backtester and Bitcoin network stats. Data comes from the free public APIs of CoinGecko, Binance, alternative.me and mempool.space. It needs no keys and no server, and everything you enter stays in your browser.
 
+Also in this repo: **Falcons Watch**, which tells you when Team Falcons play Counter-Strike 2, at https://lewis82823-max.github.io/undertone/falcons/ (source in `falcons/`). It shows a countdown to the next match, a LIVE banner with stream links, the upcoming schedule in your time zone and recent results. To get told about every match, subscribe to its calendar feed (`falcons/falcons.ics`, a reminder 15 minutes before each match) or turn on browser alerts while the page is open. The schedule comes from Liquipedia: the `Update Falcons schedule` workflow (`.github/workflows/falcons-data.yml`, script in `scripts/update-falcons.mjs`) refreshes `falcons/data/matches.json` and the calendar every 30 minutes and redeploys the site. The page also checks Liquipedia directly when that data is stale.
+
 ## What you can customise
 
 - **Themes**: 8 presets, or "Follow system" for automatic light and dark. You can also edit every colour yourself.
