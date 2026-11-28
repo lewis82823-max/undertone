@@ -12,7 +12,17 @@ Also in this repo: **Falcons Watch**, which tells you when Team Falcons play Cou
 
 Also in this repo: **Hatch**, idea agents that build you new TikTok account concepts, at https://lewis82823-max.github.io/undertone/hatch/ (source in `hatch/`). Pick a category, vibe or "faceless only" and five idea agents each return a full concept: a generated profile picture (download as PNG), username ideas, a bio, content pillars, the first 9 videos to post, a posting cadence and why the niche works. Save the ones you like. It runs entirely in your browser with no keys and no server.
 
-Also in this repo: **The Dark Side**, a green-and-black tree of free OSINT tools in the style of OSINT Framework, at https://lewis82823-max.github.io/undertone/darkside/ (source in `darkside/`). Click through about 195 resources in 22 categories (username, email, domain, IP, images, social networks, maps, public and business records, transport, threat intel, crypto and more) as a zoomable tree or a list. Search across every tool, star favourites and turn the code-rain background on or off. To add or change tools, edit `darkside/data.js`.
+Also in this repo: **The Dark Side**, a free green-and-black OSINT toolkit, at https://lewis82823-max.github.io/undertone/darkside/ (source in `darkside/`). It has four parts:
+
+- **Directory**: 455 tools in 34 categories, each with a one-line description, as a zoomable tree or a list. Search covers names, descriptions and links, and you can star favourites.
+- **Investigate**: paste a username, email, domain, IP, phone number, URL, image link, crypto wallet, file hash or name. It detects the type and builds ready-made searches across dozens of services, with pivots (email → username and domain, URL → domain) and shareable links like `#investigate=example.com`.
+- **Viral**: trending boards for Google, X, TikTok, YouTube, Reddit, Spotify, Twitch, GitHub and more; a box to follow any hashtag or topic across every platform; and a viral-post checker. Paste an X, TikTok, Instagram, YouTube or Reddit link to see when it was really posted (decoded from the post ID), archive it, reverse-search its thumbnail or frames, find who's sharing it and search fact-checkers.
+- **Toolkit**: tools that run in the browser and upload nothing: a Google dork builder, a decoder (Base64, hex, URL, JWT, ROT13 and more, plus a "magic" mode and MD5/SHA hashes), an IOC extractor that also reads defanged indicators, a photo EXIF and GPS reader, and a timestamp and X/Discord/TikTok/Instagram ID-to-date decoder.
+- **Case notes**: collect targets and notes while you work, then download them as Markdown. They're saved only in your browser.
+
+- **Profiles & cookies**: on the first visit a cookie banner lets people choose *Essential only* or *Memory* (remember favourites, folders and case notes on this device), and they can change it any time under **Cookie settings** in the footer. There are no ads, analytics or tracking. Anyone can create a **profile** with a name and password: its data is encrypted on the device (AES-256, with a key derived from the password using PBKDF2), with an optional "Keep me signed in for 30 days", plus export/import, change password and delete. Profiles never leave the device and there is no password reset. The code is in `darkside/boot.js` (storage, cookies, encryption) and `darkside/account.js` (the menus and dialogs).
+
+To add or change directory tools, edit `darkside/data.js`.
 
 ## What you can customise
 
