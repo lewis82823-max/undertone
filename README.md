@@ -10,6 +10,8 @@ Also in this repo: **Tidemark**, a live crypto market tracker, at https://lewis8
 
 Also in this repo: **Falcons Watch**, which tells you when Team Falcons play Counter-Strike 2, at https://lewis82823-max.github.io/undertone/falcons/ (source in `falcons/`). It shows a countdown to the next match, a LIVE banner with stream links, the upcoming schedule in your time zone and recent results. To get told about every match, subscribe to its calendar feed (`falcons/falcons.ics`, a reminder 15 minutes before each match) or turn on browser alerts while the page is open. The schedule comes from Liquipedia: the `Update Falcons schedule` workflow (`.github/workflows/falcons-data.yml`, script in `scripts/update-falcons.mjs`) refreshes `falcons/data/matches.json` and the calendar every 30 minutes and redeploys the site. The page also checks Liquipedia directly when that data is stale.
 
+Also in this repo: **Hatch**, idea agents that build you new TikTok account concepts, at https://lewis82823-max.github.io/undertone/hatch/ (source in `hatch/`). Pick a category, vibe or "faceless only" and five idea agents each return a full concept: a generated profile picture (download as PNG), username ideas, a bio, content pillars, the first 9 videos to post, a posting cadence and why the niche works. Save the ones you like. It runs entirely in your browser with no keys and no server.
+
 ## What you can customise
 
 - **Themes**: 8 presets, or "Follow system" for automatic light and dark. You can also edit every colour yourself.
