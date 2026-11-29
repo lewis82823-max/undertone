@@ -24,6 +24,8 @@ final class AppModel: ObservableObject {
     /// The relay recognised this account as its owner (`--owner`).
     @Published private(set) var isOwner = false
     @Published private(set) var relay: RelayStatus?
+    /// Result of the last owner check, in words (for the setup screen).
+    @Published private(set) var ownerCheckMessage: String?
     @Published private(set) var checks: [SecurityCheck] = []
     @Published var busy = false
     @Published var errorText: String?
@@ -239,10 +241,21 @@ final class AppModel: ObservableObject {
     func refreshRelay() async {
         guard let e = engine else { return }
         // .failure: no answer (Tor down) — keep what we had. .success(nil): not the owner.
+        ownerCheckMessage = "Asking your relay over Tor…"
         let r: Result<RelayStatus?, Error> = await Task.detached(priority: .utility) { Result { try e.relayStatus() } }.value
-        if case .success(let answer) = r {
+        switch r {
+        case .success(let answer?):
             relay = answer
-            isOwner = answer != nil
+            isOwner = true
+            ownerCheckMessage = "Your relay answered and recognises you as its owner."
+        case .success(nil):
+            relay = nil
+            isOwner = false
+            ownerCheckMessage = "Your relay answered, but doesn't recognise this key. The key on the server (/etc/undertone.env) doesn't match the one above."
+        case .failure:
+            ownerCheckMessage = tor == .connected
+                ? "Couldn't reach your relay. Tor is connected, so the relay itself isn't answering: check it's running on the server (systemctl is-active undertone)."
+                : "Tor isn't connected yet. Wait for \"Tor connected\", then check again."
         }
     }
 

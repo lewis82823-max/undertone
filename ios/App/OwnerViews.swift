@@ -123,7 +123,10 @@ struct OwnerSetupView: View {
                     Text("On the server, add --owner and this key to the relay's start command, then restart it. After that the Owner button appears in Chats.")
                         .foregroundStyle(Theme.muted)
                     Button("Check again") { Task { await model.refreshRelay() } }
-                    if model.isOwner { Label("This relay recognises you as its owner", systemImage: "checkmark.seal.fill").foregroundStyle(Theme.ok) }
+                    if let m = model.ownerCheckMessage {
+                        Label(m, systemImage: model.isOwner ? "checkmark.seal.fill" : "info.circle")
+                            .foregroundStyle(model.isOwner ? Theme.ok : Theme.warn)
+                    }
                 } header: { Text("Set up") }
             }
             .scrollContentBackground(.hidden)
