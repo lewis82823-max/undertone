@@ -74,10 +74,22 @@ software stand-in in `ffi/src/enclave.rs` and `ffi/src/engine/tests.rs`).
 | Notifications | None. Nothing about messages ever reaches Apple's push service. Messages are fetched only while the app is open. |
 
 ## Status: read before relying on it
-* The Rust bridge is compiled and tested on Linux (`cargo test` in `ffi/`).
-* **The Swift code and `project.yml` were written without access to a Mac.** Expect to
-  fix small compile errors on the first build. The UniFFI-generated API they target
-  was generated and checked against the Rust code.
+* **Rust bridge: compiled and tested** on Linux. 8 tests in `ffi/` pass:
+  * two phones exchanging invite codes and messages both ways, including a
+    simultaneous start;
+  * cover traffic, strangers and tampered envelopes dropped silently;
+  * lock/unlock; wrong passphrase and wrong Secure Enclave refused;
+  * invite validation, disappearing messages, size limits;
+  * ECIES wrap/unwrap against a software Enclave stand-in.
+* **Swift bindings: generated and checked.** `uniffi-bindgen` (the same command
+  `build-ios.sh` runs) generated the Swift API from the compiled library. Every engine
+  call in `App/` was checked against it: names, argument labels and types, error cases,
+  record fields, the `Engine(dataDir:keys:)` constructor and the `undertone_ffiFFI`
+  module name. The `Sendable` requirements of the generated protocols are met.
+* **Swift app: not compiled.** There was no Swift toolchain or iOS SDK where it was
+  written. Expect small fixes (warnings, an API detail) on the first Xcode build.
+  `build-ios.sh` (cross-compiling OpenSSL, SQLCipher and ring for
+  `aarch64-apple-ios`) is also untested until it runs on a Mac.
 * Contacts are added by exchanging invite codes (the relay has no prekey directory yet).
 * iOS gives apps no background networking without push, so messages arrive only while
   Undertone is open.

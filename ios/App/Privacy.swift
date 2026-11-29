@@ -44,7 +44,7 @@ final class CaptureWatcher: ObservableObject {
     }
 
     deinit {
-        observers.forEach(NotificationCenter.default.removeObserver)
+        for o in observers { NotificationCenter.default.removeObserver(o) }
     }
 }
 

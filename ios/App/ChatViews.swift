@@ -45,7 +45,7 @@ struct ChatsView: View {
                 Button { model.lock() } label: { Image(systemName: "lock") }.accessibilityLabel("Lock now")
             }
         }
-        .sheet(isPresented: $adding) { AddContactView() }
+        .sheet(isPresented: $adding) { AddContactView().environmentObject(model) }
     }
 }
 
@@ -251,7 +251,7 @@ struct ConversationView: View {
                 .accessibilityLabel("Compare safety number")
             }
         }
-        .sheet(isPresented: $showSafety) { SafetyNumberView(contact: current) }
+        .sheet(isPresented: $showSafety) { SafetyNumberView(contact: current).environmentObject(model) }
         .onAppear { model.open(contact) }
         .onDisappear { model.close() }
     }

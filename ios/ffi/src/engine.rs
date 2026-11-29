@@ -413,10 +413,10 @@ fn notify_tor(listener: &Mutex<Option<Arc<dyn EventListener>>>, ready: bool, pro
 fn recipients(store: &Store<'static, Keys>) -> Result<Vec<VerifiedRecipient>, UndertoneError> {
     let mut out = Vec::new();
     for c in store.contacts()? {
-        if let Some(k) = store.contact_key(c.identity.account)? {
-            if let Ok(r) = VerifiedRecipient::new(&c.identity, &k) {
-                out.push(r);
-            }
+        if let Some(k) = store.contact_key(c.identity.account)?
+            && let Ok(r) = VerifiedRecipient::new(&c.identity, &k)
+        {
+            out.push(r);
         }
     }
     Ok(out)
@@ -448,17 +448,17 @@ fn ingest(state: &Mutex<Option<Unlocked>>, envelope: &[u8]) -> Option<AccountNum
 fn decrypt_from(u: &mut Unlocked, sender: &PublicIdentity, wire: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     let a = sender.account;
     // 1. The current session.
-    if let Some(mut s) = u.store.load_session(a).ok()? {
-        if let Ok(pt) = s.decrypt(&mut OsRng, sender, wire) {
-            u.store.save_session(&s).ok()?;
-            return Some(pt);
-        }
+    if let Some(mut s) = u.store.load_session(a).ok()?
+        && let Ok(pt) = s.decrypt(&mut OsRng, sender, wire)
+    {
+        u.store.save_session(&s).ok()?;
+        return Some(pt);
     }
     // 2. A session that lost a simultaneous start (messages already in flight).
-    if let Some(s) = u.losing.get_mut(&a) {
-        if let Ok(pt) = s.decrypt(&mut OsRng, sender, wire) {
-            return Some(pt);
-        }
+    if let Some(s) = u.losing.get_mut(&a)
+        && let Ok(pt) = s.decrypt(&mut OsRng, sender, wire)
+    {
+        return Some(pt);
     }
     // 3. A new session started by them.
     if !Session::is_first_message(wire) {

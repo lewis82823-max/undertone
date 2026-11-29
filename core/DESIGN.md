@@ -285,9 +285,12 @@ macros libcrux uses for its verification annotations. It is a build-time
 proc-macro and none of its code ends up in the binary. Re-check when libcrux updates.
 
 ## 5. Planned modules (in order)
-1. **server**: RAM-only mailbox and prekey directory (the test server in
-   `transport/tests/common` shows the cell protocol it must speak).
-2. **ffi + platform keystores**: uniffi bindings; Kotlin/Swift `HardwareKeystore`.
+Done since: **server** (`../server`, RAM-only relay, black-box tested) and **iOS**
+(`../ios`: UniFFI bridge, Secure Enclave keystore via ECIES, SwiftUI app).
+
+1. **Prekey directory** on the relay (contacts use invite codes until then) and
+   anonymous rate-limit tokens.
+2. **Android**: Kotlin app over the same bridge, with a StrongBox `HardwareKeystore`.
 
 ### Reviewed advisories
 `cargo audit` passes in both crates. Each ignored advisory is listed with its reason in

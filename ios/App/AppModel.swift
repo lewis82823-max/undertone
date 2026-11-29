@@ -145,7 +145,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Runs slow engine work (Argon2id takes about a second) off the main thread.
-    private func run<T>(_ work: @escaping () throws -> T, then: @escaping (T) -> Void) async {
+    private func run<T: Sendable>(_ work: @escaping () throws -> T, then: @escaping (T) -> Void) async {
         busy = true
         errorText = nil
         let result = await Task.detached(priority: .userInitiated) { Result { try work() } }.value
@@ -267,8 +267,9 @@ final class AppModel: ObservableObject {
     }
 }
 
-/// Engine callbacks arrive on a Rust thread; hop to the main actor.
-private final class Listener: EventListener {
+/// Engine callbacks arrive on a Rust thread; hop to the main actor. `@unchecked`
+/// because of the weak reference: it is only ever read to hop to the main actor.
+private final class Listener: EventListener, @unchecked Sendable {
     weak var model: AppModel?
     init(model: AppModel) { self.model = model }
 
