@@ -1,6 +1,0 @@
-cargo:rerun-if-changed=build.rs
-cargo:rerun-if-env-changed=LIBCRUX_DISABLE_SIMD128
-cargo:rerun-if-env-changed=LIBCRUX_DISABLE_SIMD256
-cargo:rerun-if-env-changed=LIBCRUX_ENABLE_SIMD128
-cargo:rerun-if-env-changed=LIBCRUX_ENABLE_SIMD256
-cargo:rustc-cfg=feature="simd256"
