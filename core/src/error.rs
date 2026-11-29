@@ -53,6 +53,10 @@ pub enum Error {
     /// the data can leak through error messages or logs.
     #[error("storage error")]
     Storage,
+    /// The cached passphrase key was wiped (app went to the background); ask the
+    /// user for the passphrase.
+    #[error("passphrase required")]
+    PassphraseRequired,
     /// A store already exists at that location.
     #[error("a store already exists here")]
     AlreadyExists,

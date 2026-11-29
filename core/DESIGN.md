@@ -181,6 +181,12 @@ module exists.
   Tests crash at each of the three steps; the store reopens with all data and
   exactly one hardware key. Cleanup runs only after a successful unlock, so a
   tampered key file can't make the app destroy keys.
+* **Keys in memory:** every key is a `SecretKey` (one heap buffer, wiped on drop;
+  moves don't leave stale copies on the stack). The stretched passphrase is cached
+  only in the foreground. `on_background()` wipes it at once (the database stays
+  open for incoming messages), and compaction then needs the passphrase again.
+  `lock()` wipes it and closes the database, so SQLCipher wipes the database key.
+  `change_passphrase` always requires the current passphrase.
 * **Atomic first messages:** `receive_first_message` consumes one-time prekeys and
   saves the new session in one SQL transaction.
 * **Limits:**

@@ -336,7 +336,8 @@ fn change_passphrase_rotates_everything() {
     let mut s = create(d.path(), &ks);
     let c = someone();
     s.insert_message(c, true, b"m", 1, None).unwrap();
-    s.change_passphrase(&mut OsRng, "a new passphrase", FAST).unwrap();
+    assert_eq!(s.change_passphrase(&mut OsRng, "wrong current", "x", FAST).unwrap_err(), Error::Unlock);
+    s.change_passphrase(&mut OsRng, PASS, "a new passphrase", FAST).unwrap();
     drop(s);
     assert_eq!(Store::open(d.path(), PASS, &ks).unwrap_err(), Error::Unlock);
     let s = Store::open(d.path(), "a new passphrase", &ks).unwrap();
@@ -440,4 +441,55 @@ fn first_message_is_accepted_atomically_from_the_database() {
     let mut sb = s.load_session(alice.number()).unwrap().unwrap();
     let m = sa.encrypt(b"second").unwrap();
     assert_eq!(sb.decrypt(&mut OsRng, &alice.public_identity(), &m).unwrap().as_slice(), b"second");
+}
+
+/* ------------------------ lock and background ------------------------ */
+
+#[test]
+fn background_wipes_the_cached_passphrase_key_but_keeps_the_database_usable() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let mut s = create(d.path(), &ks);
+    let c = someone();
+    assert!(s.has_cached_passphrase_key());
+    s.on_background();
+    assert!(!s.has_cached_passphrase_key());
+    assert!(s.cached_key_was_wiped_to_zero(), "buffer must be zeroed, not just dropped");
+    // Messages can still be stored and read while in the background.
+    s.insert_message(c, false, b"arrived in background", 5, None).unwrap();
+    assert_eq!(s.messages(c).unwrap().len(), 1);
+    // Compaction now needs the passphrase; a wrong one is refused.
+    assert_eq!(s.secure_compact(&mut OsRng).unwrap_err(), Error::PassphraseRequired);
+    assert_eq!(s.secure_compact_with_passphrase(&mut OsRng, "wrong").unwrap_err(), Error::Unlock);
+    s.secure_compact_with_passphrase(&mut OsRng, PASS).unwrap();
+    assert!(!s.has_cached_passphrase_key(), "the key must not be cached again in the background");
+    assert_eq!(s.messages(c).unwrap().len(), 1);
+    assert_eq!(ks.key_count(), 1);
+}
+
+#[test]
+fn lock_wipes_everything_and_needs_both_factors_again() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let c = someone();
+    let s = create(d.path(), &ks);
+    s.insert_message(c, true, b"before lock", 1, None).unwrap();
+    let locked = s.lock();
+    // The database is closed: no journal, nothing held open.
+    assert!(!d.path().join("undertone.1.db-journal").exists());
+    assert_eq!(locked.unlock("wrong", &ks).unwrap_err(), Error::Unlock);
+    assert_eq!(locked.unlock(PASS, &SoftwareKeystore::new()).unwrap_err(), Error::Unlock);
+    let s = locked.unlock(PASS, &ks).unwrap();
+    assert!(s.has_cached_passphrase_key());
+    assert_eq!(s.messages(c).unwrap()[0].body.as_slice(), b"before lock");
+}
+
+#[test]
+fn compaction_in_the_foreground_keeps_the_cache() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let mut s = create(d.path(), &ks);
+    s.secure_compact(&mut OsRng).unwrap();
+    assert!(s.has_cached_passphrase_key());
+    s.secure_compact(&mut OsRng).unwrap();
 }

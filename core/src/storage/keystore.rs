@@ -35,8 +35,6 @@
 //! Errors must not say *why* an unwrap failed. The store turns every failure into
 //! the same [`crate::Error::Unlock`].
 
-use zeroize::Zeroizing;
-
 use crate::Error;
 
 /// A non-exportable key held by secure hardware, addressed by alias.
@@ -47,7 +45,7 @@ pub trait HardwareKeystore {
     fn wrap(&self, alias: &str, secret: &[u8; 32]) -> Result<Vec<u8>, Error>;
     /// Decrypts a wrapped secret. Fails if the key is missing or the blob doesn't
     /// authenticate.
-    fn unwrap(&self, alias: &str, wrapped: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error>;
+    fn unwrap(&self, alias: &str, wrapped: &[u8]) -> Result<super::SecretKey, Error>;
     /// Permanently destroys the hardware key. Everything it wrapped becomes
     /// unrecoverable (crypto-erasure). Deleting a missing key is not an error.
     fn delete_key(&self, alias: &str) -> Result<(), Error>;
@@ -114,7 +112,7 @@ pub mod software {
             out.extend_from_slice(&ct);
             Ok(out)
         }
-        fn unwrap(&self, alias: &str, wrapped: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {
+        fn unwrap(&self, alias: &str, wrapped: &[u8]) -> Result<crate::storage::SecretKey, Error> {
             let keys = self.keys.borrow();
             let k = keys.get(alias).ok_or(Error::Keystore)?;
             let (nonce, ct) = wrapped.split_at_checked(12).ok_or(Error::Keystore)?;
@@ -123,12 +121,10 @@ pub mod software {
                     .decrypt(Nonce::from_slice(nonce), ct)
                     .map_err(|_| Error::Keystore)?,
             );
-            let mut out = Zeroizing::new([0u8; 32]);
             if pt.len() != 32 {
                 return Err(Error::Keystore);
             }
-            out.copy_from_slice(&pt);
-            Ok(out)
+            crate::storage::SecretKey::from_slice(&pt)
         }
         fn delete_key(&self, alias: &str) -> Result<(), Error> {
             self.keys.borrow_mut().remove(alias);

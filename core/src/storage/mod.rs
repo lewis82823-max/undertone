@@ -27,6 +27,24 @@
 //!    controller left it, becomes undecryptable. Run it after deletions and
 //!    periodically.
 //!
+//! ## Keys in memory
+//! Every key (stretched passphrase, device secret, database key) lives in a
+//! [`SecretKey`]: a heap box inside `Zeroizing`. Moving it moves only the pointer,
+//! so there is exactly one copy of the bytes, and it is wiped on drop. (A plain
+//! `Zeroizing<[u8; 32]>` is copied on every move, and the stale copies are never
+//! wiped.)
+//!
+//! The stretched passphrase is cached only so compaction can run without asking
+//! again. The platform layer must call:
+//! * [`Store::on_background`] when the app leaves the foreground (Android
+//!   `ProcessLifecycleOwner` `ON_STOP`; iOS `sceneDidEnterBackground` /
+//!   `applicationDidEnterBackground`). This wipes the cached key; the database
+//!   stays open so messages can still be received.
+//! * [`Store::lock`] when the user locks the app, the auto-lock timer fires, or the
+//!   device locks (iOS `protectedDataWillBecomeUnavailable`; Android
+//!   `ACTION_SCREEN_OFF` if "lock with screen" is on). This wipes the cached key
+//!   *and* closes the database, which makes SQLCipher wipe the database key.
+//!
 //! No logging: SQLCipher's own logger is switched off, and errors carry no detail.
 
 mod keyfile;
@@ -43,7 +61,7 @@ use rand_core::CryptoRngCore;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::Sha256;
 use unicode_normalization::UnicodeNormalization;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 pub use keyfile::KdfParams;
 use keyfile::{KeyEntry, KeyFile, sync_dir, write_atomic};
@@ -60,6 +78,71 @@ const HKDF_SALT: &[u8] = b"undertone/v1/storage/db-key";
 
 fn db_name(generation: u64) -> String {
     format!("undertone.{generation}.db")
+}
+
+/// A 32-byte key in a single heap allocation, wiped on drop. Moving it moves
+/// only the pointer, so the key bytes are never copied around the stack.
+pub struct SecretKey(Box<[u8; 32]>);
+
+impl SecretKey {
+    /// An all-zero key, to be filled in.
+    pub(crate) fn zeroed() -> Self {
+        Self(Box::new([0u8; 32]))
+    }
+    /// Copies `bytes` into a new heap key.
+    pub fn from_slice(bytes: &[u8]) -> Result<Self, Error> {
+        let mut k = Self::zeroed();
+        if bytes.len() != 32 {
+            return Err(Error::Malformed);
+        }
+        k.0.copy_from_slice(bytes);
+        Ok(k)
+    }
+}
+
+impl core::ops::Deref for SecretKey {
+    type Target = [u8; 32];
+    fn deref(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for SecretKey {
+    fn deref_mut(&mut self) -> &mut [u8; 32] {
+        &mut self.0
+    }
+}
+
+impl Clone for SecretKey {
+    fn clone(&self) -> Self {
+        let mut k = Self::zeroed();
+        k.0.copy_from_slice(self.0.as_slice());
+        k
+    }
+}
+
+impl Zeroize for SecretKey {
+    fn zeroize(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl Drop for SecretKey {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl zeroize::ZeroizeOnDrop for SecretKey {}
+
+impl core::fmt::Debug for SecretKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("SecretKey(<redacted>)")
+    }
+}
+
+pub(crate) fn new_secret_key() -> SecretKey {
+    SecretKey::zeroed()
 }
 
 fn st<T>(r: rusqlite::Result<T>) -> Result<T, Error> {
@@ -118,11 +201,14 @@ pub struct Store<'k, K: HardwareKeystore + ?Sized> {
     dir: PathBuf,
     conn: Connection,
     keyfile: KeyFile,
-    /// Argon2id output, kept so compaction doesn't have to ask for the passphrase.
-    pass_key: Zeroizing<[u8; 32]>,
+    /// Argon2id output, cached while in the foreground so compaction doesn't have
+    /// to ask for the passphrase. `None` after [`Store::on_background`].
+    pass_key: Option<SecretKey>,
     keystore: &'k K,
     #[cfg(test)]
-    db_key: Zeroizing<[u8; 32]>,
+    db_key: SecretKey,
+    #[cfg(test)]
+    wiped_to_zero: bool,
     #[cfg(test)]
     fail_at: Option<CrashAfter>,
 }
@@ -145,19 +231,21 @@ fn new_alias<R: CryptoRngCore + ?Sized>(rng: &mut R) -> String {
     s
 }
 
-fn derive_pass_key(passphrase: &str, salt: &[u8; 16], kdf: KdfParams) -> Result<Zeroizing<[u8; 32]>, Error> {
+fn derive_pass_key(passphrase: &str, salt: &[u8; 16], kdf: KdfParams) -> Result<SecretKey, Error> {
     kdf.check()?;
     // NFKC so the same passphrase typed on different keyboards gives the same key.
     let normalized = Zeroizing::new(passphrase.nfkc().collect::<String>());
     let params = Params::new(kdf.m_kib, kdf.t, kdf.p, Some(32)).map_err(|_| Error::Malformed)?;
-    let mut out = Zeroizing::new([0u8; 32]);
+    let mut out = new_secret_key();
+    // argon2 is built with its `zeroize` feature, so its 64 MiB of working
+    // memory is wiped too.
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into(normalized.as_bytes(), salt, out.as_mut_slice())
         .map_err(|_| Error::Malformed)?;
     Ok(out)
 }
 
-fn derive_db_key(pass_key: &[u8; 32], device_secret: &[u8; 32], entry: &KeyEntry) -> Result<Zeroizing<[u8; 32]>, Error> {
+fn derive_db_key(pass_key: &[u8; 32], device_secret: &[u8; 32], entry: &KeyEntry) -> Result<SecretKey, Error> {
     let mut ikm = Zeroizing::new([0u8; 64]);
     let (a, b) = ikm.split_at_mut(32);
     a.copy_from_slice(pass_key);
@@ -166,7 +254,7 @@ fn derive_db_key(pass_key: &[u8; 32], device_secret: &[u8; 32], entry: &KeyEntry
     info.extend_from_slice(b"sqlcipher-v4/");
     info.extend_from_slice(&entry.generation.to_be_bytes());
     info.extend_from_slice(entry.alias.as_bytes());
-    let mut key = Zeroizing::new([0u8; 32]);
+    let mut key = new_secret_key();
     Hkdf::<Sha256>::new(Some(HKDF_SALT), ikm.as_slice())
         .expand(&info, key.as_mut_slice())
         .map_err(|_| Error::Malformed)?;
@@ -324,8 +412,8 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
         rng.fill_bytes(&mut salt);
         let alias = new_alias(rng);
         keystore.create_key(&alias)?;
-        let mut device_secret = Zeroizing::new([0u8; 32]);
-        rng.fill_bytes(device_secret.as_mut());
+        let mut device_secret = new_secret_key();
+        rng.fill_bytes(device_secret.as_mut_slice());
         let wrapped = keystore.wrap(&alias, &device_secret)?;
         let entry = KeyEntry { generation: 1, kdf, salt, alias, wrapped };
         let pass_key = derive_pass_key(passphrase, &salt, kdf)?;
@@ -339,10 +427,12 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
             dir: dir.to_path_buf(),
             conn,
             keyfile,
-            pass_key,
+            pass_key: Some(pass_key),
             keystore,
             #[cfg(test)]
             db_key,
+            #[cfg(test)]
+            wiped_to_zero: false,
             #[cfg(test)]
             fail_at: None,
         })
@@ -367,10 +457,12 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
             dir: dir.to_path_buf(),
             conn,
             keyfile,
-            pass_key,
+            pass_key: Some(pass_key),
             keystore,
             #[cfg(test)]
             db_key,
+            #[cfg(test)]
+            wiped_to_zero: false,
             #[cfg(test)]
             fail_at: None,
         };
@@ -425,30 +517,93 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
     /// (new hardware key, new device secret), then destroys the old hardware key.
     /// Afterwards nothing that was deleted before can be recovered from any copy
     /// of the old file, journal or flash blocks, even with the passphrase.
+    ///
+    /// Uses the cached passphrase key. After [`Store::on_background`] it returns
+    /// [`Error::PassphraseRequired`]; use [`Store::secure_compact_with_passphrase`].
     pub fn secure_compact<R: CryptoRngCore + ?Sized>(&mut self, rng: &mut R) -> Result<(), Error> {
-        self.rotate(rng, None)
+        let pass_key = self.pass_key.as_ref().ok_or(Error::PassphraseRequired)?.clone();
+        self.rotate(rng, pass_key, None)
     }
 
-    /// Changes the passphrase. Also rotates the hardware key and compacts.
+    /// [`Store::secure_compact`] when the cached key has been wiped. The passphrase
+    /// is checked against the open database first. It is *not* cached again.
+    pub fn secure_compact_with_passphrase<R: CryptoRngCore + ?Sized>(
+        &mut self,
+        rng: &mut R,
+        passphrase: &str,
+    ) -> Result<(), Error> {
+        let pass_key = self.verify_passphrase(passphrase)?;
+        self.rotate(rng, pass_key, None)
+    }
+
+    /// Changes the passphrase (the current one is always required). Also rotates the
+    /// hardware key and compacts.
     pub fn change_passphrase<R: CryptoRngCore + ?Sized>(
         &mut self,
         rng: &mut R,
+        current_passphrase: &str,
         new_passphrase: &str,
         kdf: KdfParams,
     ) -> Result<(), Error> {
         if new_passphrase.is_empty() {
             return Err(Error::Unlock);
         }
-        self.rotate(rng, Some((new_passphrase, kdf)))
+        let pass_key = self.verify_passphrase(current_passphrase)?;
+        self.rotate(rng, pass_key, Some((new_passphrase, kdf)))
     }
 
-    fn rotate<R: CryptoRngCore + ?Sized>(&mut self, rng: &mut R, new_pass: Option<(&str, KdfParams)>) -> Result<(), Error> {
+    /// Derives the key for `passphrase` and proves it opens the current database.
+    fn verify_passphrase(&self, passphrase: &str) -> Result<SecretKey, Error> {
+        let entry = &self.keyfile.current;
+        let pass_key = derive_pass_key(passphrase, &entry.salt, entry.kdf)?;
+        let device_secret = self.keystore.unwrap(&entry.alias, &entry.wrapped).map_err(|_| Error::Unlock)?;
+        let db_key = derive_db_key(&pass_key, &device_secret, entry)?;
+        drop(device_secret);
+        drop(open_connection(&self.dir.join(db_name(entry.generation)), &db_key)?);
+        Ok(pass_key)
+    }
+
+    /* ------------------------ lock and background ------------------------ */
+
+    /// Call when the app leaves the foreground. Wipes the cached passphrase key
+    /// at once. The database stays open, so messages can still be received.
+    pub fn on_background(&mut self) {
+        if let Some(mut k) = self.pass_key.take() {
+            k.zeroize();
+            #[cfg(test)]
+            {
+                self.wiped_to_zero = k.iter().all(|b| *b == 0);
+            }
+        }
+    }
+
+    /// Whether the stretched passphrase key is currently held in memory.
+    pub fn has_cached_passphrase_key(&self) -> bool {
+        self.pass_key.is_some()
+    }
+
+    /// Locks the store: wipes the cached passphrase key and closes the database,
+    /// which makes SQLCipher wipe the database key. Unlocking again needs the
+    /// passphrase and the hardware key.
+    pub fn lock(mut self) -> LockedStore {
+        self.on_background();
+        LockedStore { dir: self.dir.clone() }
+        // `self` drops here: the connection closes and every remaining key is wiped.
+    }
+
+    fn rotate<R: CryptoRngCore + ?Sized>(
+        &mut self,
+        rng: &mut R,
+        current_pass_key: SecretKey,
+        new_pass: Option<(&str, KdfParams)>,
+    ) -> Result<(), Error> {
+        let was_cached = self.pass_key.is_some();
         let old = self.keyfile.current.clone();
         let generation = old.generation.checked_add(1).ok_or(Error::Storage)?;
         let alias = new_alias(rng);
         self.keystore.create_key(&alias)?;
-        let mut device_secret = Zeroizing::new([0u8; 32]);
-        rng.fill_bytes(device_secret.as_mut());
+        let mut device_secret = new_secret_key();
+        rng.fill_bytes(device_secret.as_mut_slice());
         let wrapped = self.keystore.wrap(&alias, &device_secret)?;
         let (salt, kdf, pass_key) = match new_pass {
             Some((p, kdf)) => {
@@ -457,7 +612,7 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
                 let k = derive_pass_key(p, &salt, kdf)?;
                 (salt, kdf, k)
             }
-            None => (old.salt, old.kdf, self.pass_key.clone()),
+            None => (old.salt, old.kdf, current_pass_key),
         };
         let entry = KeyEntry { generation, kdf, salt, alias, wrapped };
         let new_key = derive_db_key(&pass_key, &device_secret, &entry)?;
@@ -490,7 +645,8 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
         // 4. Switch connections, then destroy the old file and the old hardware key.
         let conn = open_connection(&new_path, &new_key)?;
         self.conn = conn;
-        self.pass_key = pass_key;
+        // Keep a cached key only if one was cached before (never re-cache in the background).
+        self.pass_key = was_cached.then_some(pass_key);
         #[cfg(test)]
         {
             self.db_key = new_key;
@@ -755,8 +911,29 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
         self.fail_at = Some(p);
     }
     #[cfg(test)]
+    pub(crate) fn cached_key_was_wiped_to_zero(&self) -> bool {
+        self.wiped_to_zero
+    }
+    #[cfg(test)]
     pub(crate) fn current_alias_for_tests(&self) -> String {
         self.keyfile.current.alias.clone()
+    }
+}
+
+/// A locked store: holds no keys at all, only where the files are.
+#[derive(Debug, Clone)]
+pub struct LockedStore {
+    dir: PathBuf,
+}
+
+impl LockedStore {
+    /// A handle for an existing store in `dir`.
+    pub fn new(dir: &Path) -> Self {
+        Self { dir: dir.to_path_buf() }
+    }
+    /// Unlocks with the passphrase and the hardware key (see [`Store::open`]).
+    pub fn unlock<'k, K: HardwareKeystore + ?Sized>(&self, passphrase: &str, keystore: &'k K) -> Result<Store<'k, K>, Error> {
+        Store::open(&self.dir, passphrase, keystore)
     }
 }
 
