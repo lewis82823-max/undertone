@@ -41,14 +41,15 @@
 <main class="doc" id="doc">
   <a class="back" href="./">← Back to The Dark Side</a>
   <h1>Privacy, terms &amp; accessibility</h1>
-  <p>Last updated 28 November 2026.</p>
-  <nav class="toc" aria-label="On this page"><a href="#privacy">Privacy</a><a href="#storage">What's stored</a><a href="#third">Other services</a><a href="#rights">Your choices</a><a href="#terms">Terms of use</a><a href="#a11y">Accessibility</a><a href="#credits">Credits</a></nav>
+  <p>Last updated 29 November 2026.</p>
+  <nav class="toc" aria-label="On this page"><a href="#privacy">Privacy</a><a href="#storage">What's stored</a><a href="#live">Live intelligence</a><a href="#third">Other services</a><a href="#rights">Your choices</a><a href="#terms">Terms of use</a><a href="#a11y">Accessibility</a><a href="#credits">Credits</a></nav>
 
   <div class="summary">
     <strong>The short version</strong>
     <ul>
       <li>No ads, no analytics, no tracking pixels and no fingerprinting.</li>
       <li>We don't run a server and we don't collect, see, sell or share your data.</li>
+      <li><strong>Live intelligence</strong> in Investigate sends the thing you're looking up (for example a domain or IP) directly from your browser to public data sources, listed below. You can pause it with one click.</li>
       <li>Anything you save (favourites, case notes, your tools, points, settings) stays in <em>your</em> browser, on <em>your</em> device. Profiles are encrypted with your password.</li>
       <li>You decide what's remembered in <strong>Cookie settings</strong>, and you can delete everything in one click.</li>
       <li>Use the site lawfully and ethically. No stalking, harassment or doxxing.</li>
@@ -68,7 +69,7 @@
       <tr><td><code>ds_session</code> (cookie)</td><td>Which profile is signed in on this device. Only set if you sign in. <strong>Essential.</strong></td><td>Until you close the browser, or 30 days with "Keep me signed in"</td></tr>
       <tr><td><code>dsx.profiles</code>, <code>dsx.vault.*</code></td><td>Profiles you create: a name, a password check (never the password itself) and your data, encrypted with AES-256.</td><td>Until you delete the profile</td></tr>
       <tr><td><code>dsx.key.*</code></td><td>The key that unlocks your profile while you're signed in.</td><td>While signed in</td></tr>
-      <tr><td><code>darkside.*</code></td><td>Guest memory: favourites, open folders, case notes, My Tools, points, look and settings. <strong>Only with the Memory option.</strong></td><td>Until you turn Memory off or clear it</td></tr>
+      <tr><td><code>darkside.*</code></td><td>Guest memory: favourites, open folders, case notes and board, recent investigations, My Tools, points, look and settings. <strong>Only with the Memory option.</strong></td><td>Until you turn Memory off or clear it</td></tr>
       <tr><td><code>dsx.ann</code></td><td>Remembers that you closed an announcement.</td><td>Until a new announcement</td></tr>
       <tr><td><code>dsx.admin</code></td><td>Only on the site owner's own device: their encrypted owner access.</td><td>Until removed</td></tr>
     </tbody>
@@ -76,12 +77,31 @@
   <p>If you choose <strong>Essential only</strong> and don't sign in, nothing you do is kept after you close the tab.</p>
 
   <h2 id="third">When other services are involved</h2>
+  <h3 id="live">Live intelligence</h3>
+  <p>When you investigate something, your browser asks free public data sources about it and shows the answers on the page. Only the value you entered (or the domain or IP address derived from it) is sent. Nothing about you is added, and requests are made without cookies or a referrer. The sources are:</p>
+  <table class="tbl">
+    <thead><tr><th scope="col">Source</th><th scope="col">Used for</th><th scope="col">Receives</th></tr></thead>
+    <tbody>
+      <tr><td>Google Public DNS (<code>dns.google</code>)</td><td>DNS records, email security, lookalike-domain and bulk checks</td><td>Domain names</td></tr>
+      <tr><td>RDAP (<code>rdap.org</code> and the registry it forwards to)</td><td>Domain and IP registration records</td><td>Domain or IP</td></tr>
+      <tr><td>IPinfo (<code>ipinfo.io</code>)</td><td>IP location and network owner</td><td>IP address</td></tr>
+      <tr><td>Shodan InternetDB (<code>internetdb.shodan.io</code>)</td><td>Open ports and known vulnerabilities</td><td>IP address</td></tr>
+      <tr><td>crt.sh</td><td>Subdomains from certificate logs</td><td>Domain</td></tr>
+      <tr><td>Internet Archive (<code>archive.org</code>)</td><td>Archive history</td><td>Domain or URL</td></tr>
+      <tr><td>GitHub API</td><td>Public GitHub profiles (and the profile picture)</td><td>Username</td></tr>
+      <tr><td>mempool.space, PublicNode</td><td>Bitcoin and Ethereum wallet activity</td><td>Wallet address</td></tr>
+      <tr><td>Wikipedia, GDELT</td><td>Encyclopedia and news results</td><td>Name or keyword</td></tr>
+    </tbody>
+  </table>
+  <p>Each of these services has its own privacy policy and may log the request and your IP address, as any website does. To stop all of it, press <strong>Pause</strong> on the Live intelligence panel; your choice is remembered (with Memory or a profile). Phone numbers are analysed entirely on your device and are never sent.</p>
+  <h3>Other services</h3>
   <ul>
     <li><strong>Links to tools.</strong> The directory and searches link to other websites. When you open one, you're on that site and its own privacy policy and terms apply. Listing a site isn't an endorsement.</li>
     <li><strong>Leaked password check.</strong> Your password is hashed (SHA-1) in your browser and only the <em>first 5 characters of the hash</em> are sent to Have I Been Pwned's service (<code>api.pwnedpasswords.com</code>). Your password itself never leaves the page.</li>
     <li><strong>Suggest a tool.</strong> This opens a pre-filled form on GitHub. Anything you submit there is public, and <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener noreferrer" target="_blank">GitHub's privacy statement</a> applies.</li>
     <li><strong>Hosting.</strong> The site is hosted on GitHub Pages. Like any web host, GitHub may log visitors' IP addresses for security and abuse prevention. See <a href="https://docs.github.com/pages/getting-started-with-github-pages/about-github-pages#data-collection" rel="noopener noreferrer" target="_blank">GitHub Pages data collection</a>.</li>
     <li><strong>"Use my location"</strong> in the coordinate converter asks your browser's permission, and the result stays on the page.</li>
+    <li><strong>Files you open in the Toolkit</strong> (photos, videos, documents) are read by your browser only. They are never uploaded.</li>
   </ul>
 
   <h2 id="rights">Your choices and rights</h2>
@@ -126,7 +146,7 @@
   <p>If something is hard to use, please <a href="https://github.com/lewis82823-max/undertone/issues" rel="noopener noreferrer" target="_blank">tell us on GitHub</a>.</p>
 
   <h2 id="credits">Credits</h2>
-  <p>Inspired by <a href="https://osintframework.com/" rel="noopener noreferrer" target="_blank">OSINT Framework</a>. Fonts: Inter, Space Grotesk, JetBrains Mono and Atkinson Hyperlegible, all under the SIL Open Font License (<a href="fonts/LICENSE.txt">licence</a>). Password breach data: <a href="https://haveibeenpwned.com/" rel="noopener noreferrer" target="_blank">Have I Been Pwned</a>. All other trademarks belong to their owners.</p>
+  <p>Inspired by <a href="https://osintframework.com/" rel="noopener noreferrer" target="_blank">OSINT Framework</a>. Fonts: IBM Plex Sans, IBM Plex Mono, IBM Plex Sans Condensed and Atkinson Hyperlegible, all under the SIL Open Font License (<a href="fonts/LICENSE.txt">licence</a>). Phone analysis: <a href="https://github.com/catamphetamine/libphonenumber-js" rel="noopener noreferrer" target="_blank">libphonenumber-js</a> (MIT licence, <a href="vendor/libphonenumber.LICENSE.txt">licence</a>). Password breach data: <a href="https://haveibeenpwned.com/" rel="noopener noreferrer" target="_blank">Have I Been Pwned</a>. All other trademarks belong to their owners.</p>
 </main>
 </body>
 </html>

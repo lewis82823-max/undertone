@@ -349,7 +349,7 @@
           if (typeof g[17] === 'number') rows.push(['Camera direction', g[17].toFixed(0) + '° ' + (g[16] === 'M' ? 'magnetic' : 'true')]);
           if (g[29]) rows.push(['GPS date (UTC)', g[29] + (Array.isArray(g[7]) ? ' ' + g[7].map((x) => String(Math.floor(x)).padStart(2, '0')).join(':') : '')]);
           const ll = `${lat},${lon}`;
-          gpsHtml = `<div class="gps"><b>📍 This photo has a location</b><code>${ll}</code><div class="btn-row">
+          gpsHtml = `<div class="gps"><b>This photo has a location</b><code>${ll}</code><div class="btn-row">
             <a class="btn go" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps?q=${ll}">Google Maps</a>
             <a class="btn" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=17/${lat}/${lon}">OpenStreetMap</a>
             <a class="btn" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll}">Street View</a>
@@ -458,8 +458,8 @@
         const n = line ? parseInt(line.split(':')[1], 10) : 0;
         const st = strength(pw);
         out.innerHTML = (n
-          ? `<div class="verdict bad"><b>⚠ Found in ${n.toLocaleString()} breaches</b><span>Don’t use this password anywhere. Change it wherever you have used it.</span></div>`
-          : '<div class="verdict good"><b>✓ Not found in known breaches</b><span>That’s good, but it doesn’t prove the password is strong.</span></div>') +
+          ? `<div class="verdict bad"><b>Found in ${n.toLocaleString()} breaches</b><span>Don’t use this password anywhere. Change it wherever you have used it.</span></div>`
+          : '<div class="verdict good"><b>Not found in known breaches</b><span>That’s good, but it doesn’t prove the password is strong.</span></div>') +
           `<p>Strength estimate: <b class="${st[1]}">${st[0]}</b> · ${pw.length} characters</p>`;
         if (DS.award) DS.award('pwned', h.slice(0, 12));
       } catch (ex) { out.innerHTML = `<p class="warn">${esc(ex.message || 'Could not reach the breach service.')}</p>`; }
