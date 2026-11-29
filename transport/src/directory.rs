@@ -18,7 +18,7 @@ use undertone_core::prekeys::{KemPreKeyPublic, OneTimePreKeyPublic, SignedPreKey
 
 use crate::TransportError;
 use crate::cell::{
-    CELL_LEN, ClientCell, DirectoryBundle, MAX_KEMS_PER_UPLOAD, MAX_OPKS_PER_UPLOAD, STATUS_CONTEXT, ServerCell, UPLOAD_CONTEXT, Upload,
+    CELL_LEN, ClientCell, DirectoryBundle, OWNER_CONTEXT, OwnerCommand, RelayStats, owner_message, MAX_KEMS_PER_UPLOAD, MAX_OPKS_PER_UPLOAD, STATUS_CONTEXT, ServerCell, UPLOAD_CONTEXT, Upload,
     fetch_message, upload_body,
 };
 use crate::network::{AnonymousNetwork, Purpose, ServerStream};
@@ -119,6 +119,31 @@ pub async fn fetch_bundle(network: &dyn AnonymousNetwork, mailbox: AccountNumber
         ServerCell::Bundle(None) => Ok(None),
         // The relay must answer for the account we asked about.
         ServerCell::Bundle(Some(b)) if b.bundle.identity.account == mailbox => Ok(Some(*b)),
+        _ => Err(TransportError::Malformed),
+    }
+}
+
+/// Sends a relay-owner request on an isolated circuit. `Ok(None)`: the relay
+/// doesn't recognise this account as its owner (or has no owner configured).
+pub async fn owner_request(
+    network: &dyn AnonymousNetwork,
+    account: &Account,
+    command: OwnerCommand,
+) -> Result<Option<RelayStats>, TransportError> {
+    if !network.is_ready() {
+        return Err(TransportError::NotConnected);
+    }
+    let mut st = network.open(Purpose::Directory).await?;
+    let mailbox = account.number();
+    let window = window_now();
+    let mut nonce = [0u8; 32];
+    OsRng.fill_bytes(&mut nonce);
+    let signature = account.sign(OWNER_CONTEXT, &owner_message(command, mailbox, window, &nonce)).to_bytes();
+    let cell = ClientCell::Owner { mailbox, window, nonce, command, signature }.encode()?;
+    st.write_all(cell.as_slice()).await.map_err(|_| TransportError::NotConnected)?;
+    st.flush().await.map_err(|_| TransportError::NotConnected)?;
+    match read_cell(&mut st).await? {
+        ServerCell::OwnerReply(r) => Ok(r),
         _ => Err(TransportError::Malformed),
     }
 }

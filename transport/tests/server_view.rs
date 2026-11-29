@@ -310,7 +310,9 @@ async fn control_work_after_cover_ticks_leaks_timing() {
     shaper.refill(&mut OsRng, &factory).unwrap();
     let mut real = HashSet::new();
     let mut ticks = 0;
-    while ticks < 2500 {
+    // 5,000 ticks: with 2,500 the leak was found only by a small margin
+    // (p ≈ 2e-4 on fast machines), which made this control flaky.
+    while ticks < 5000 {
         tokio::time::sleep(exp_ms(4.0)).await; // relative schedule: the bug
         if OsRng.next_u32().is_multiple_of(8) {
             let to = pick_real_destination(&p);

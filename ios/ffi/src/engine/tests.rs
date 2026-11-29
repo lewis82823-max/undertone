@@ -229,3 +229,21 @@ fn traffic_mode_can_be_set_locked_or_unlocked() {
     assert_eq!(p.engine.traffic_mode(), TrafficMode::LowData);
     assert_eq!(TrafficMode::Fast.profile(), TrafficProfile::FAST);
 }
+
+#[test]
+fn security_report_finds_the_database_encrypted_and_owner_key_is_hex() {
+    let p = phone();
+    let report = p.engine.security_report();
+    let db = report.iter().find(|c| c.title == "Database encrypted").unwrap();
+    assert!(db.passed, "{}", db.detail);
+    assert!(report.iter().find(|c| c.title == "No leftover journal files").unwrap().passed);
+    assert!(!report.iter().find(|c| c.title == "Tor connected (onion only)").unwrap().passed, "no Tor in tests");
+    let key = p.engine.owner_key().unwrap();
+    assert_eq!(key.len(), 144);
+    assert!(key.chars().all(|c| c.is_ascii_hexdigit()));
+    // Owner requests need Tor.
+    assert!(matches!(p.engine.relay_status(), Err(UndertoneError::NotConnected)));
+    // A planted plain SQLite file is caught.
+    std::fs::write(p._dir.path().join("undertone.99.db"), b"SQLite format 3\0rest").unwrap();
+    assert!(!p.engine.security_report().iter().find(|c| c.title == "Database encrypted").unwrap().passed);
+}

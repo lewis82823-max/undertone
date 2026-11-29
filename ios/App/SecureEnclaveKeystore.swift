@@ -87,6 +87,23 @@ final class SecureEnclaveKeystore: SecureEnclaveKeys {
         return shared
     }
 
+    /// True if a Secure Enclave key of ours exists (for the security check).
+    static func hasEnclaveKey() -> Bool {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassKey,
+            kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var items: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &items) == errSecSuccess,
+              let list = items as? [[String: Any]] else { return false }
+        return list.contains { item in
+            guard let tag = item[kSecAttrApplicationTag as String] as? Data else { return false }
+            return String(decoding: tag, as: UTF8.self).hasPrefix("org.undertone.enclave.")
+        }
+    }
+
     func deleteKey(alias: String) throws {
         let status = SecItemDelete(query(alias, returnRef: false) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw UndertoneError.Keystore }

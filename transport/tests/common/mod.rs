@@ -110,6 +110,11 @@ impl RecordingServer {
                                     return;
                                 }
                             }
+                            Ok(ClientCell::Owner { .. }) => {
+                                if s.write_all(ServerCell::OwnerReply(None).encode().unwrap().as_slice()).await.is_err() {
+                                    return;
+                                }
+                            }
                             Ok(ClientCell::Status { .. }) => {
                                 let r = ServerCell::StatusReply { has_entry: false, one_time_prekeys: 0, one_time_kem_prekeys: 0 };
                                 if s.write_all(r.encode().unwrap().as_slice()).await.is_err() {

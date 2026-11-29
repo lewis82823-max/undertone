@@ -5,6 +5,8 @@ struct ChatsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var search = ""
     @State private var adding = false
+    @State private var showOwner = false
+    @State private var showOwnerSetup = false
 
     private var shown: [ContactInfo] {
         search.isEmpty ? model.contacts : model.contacts.filter { $0.name.localizedCaseInsensitiveContains(search) }
@@ -41,6 +43,11 @@ struct ChatsView: View {
         .navigationDestination(for: ContactInfo.self) { ConversationView(contact: $0) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { TorPill(state: model.tor) }
+            if model.isOwner {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showOwner = true } label: { Image(systemName: "crown") }.accessibilityLabel("Owner")
+                }
+            }
             ToolbarItem(placement: .topBarLeading) {
                 Button { model.lock() } label: { Image(systemName: "lock") }.accessibilityLabel("Lock now")
             }
@@ -53,6 +60,8 @@ struct ChatsView: View {
                         }
                     }
                     Text("Same privacy in every mode: the decoy traffic just runs faster or slower.")
+                    Divider()
+                    Button("Relay owner…") { showOwnerSetup = true }
                 } label: {
                     Image(systemName: model.trafficMode == .fast ? "hare" : (model.trafficMode == .lowData ? "tortoise" : "speedometer"))
                 }
@@ -60,6 +69,8 @@ struct ChatsView: View {
             }
         }
         .sheet(isPresented: $adding) { AddContactView().environmentObject(model) }
+        .sheet(isPresented: $showOwner) { OwnerView().environmentObject(model) }
+        .sheet(isPresented: $showOwnerSetup) { OwnerSetupView().environmentObject(model) }
     }
 }
 

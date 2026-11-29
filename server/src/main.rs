@@ -1,4 +1,8 @@
-//! `undertone-server --listen 127.0.0.1:7443 [--allow-swap]`
+//! `undertone-server --listen 127.0.0.1:7443 [--owner <owner key>] [--allow-swap]`
+//!
+//! `--owner` takes the owner key the app shows under Speed menu → Relay owner
+//! (144 hex characters: the account's public identity). That account can see
+//! the relay's totals and erase waiting messages.
 //!
 //! Prints nothing, ever. Exit codes:
 //! * 0: stopped by SIGTERM/SIGINT
@@ -16,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::net::TcpListener;
+use undertone_core::account::PublicIdentity;
 use tokio::sync::Semaphore;
 use undertone_server::conn::{ConnConfig, serve};
 use undertone_server::hardening;
@@ -30,6 +35,7 @@ fn current_window() -> u32 {
 
 struct Args {
     listen: SocketAddr,
+    owner: Option<PublicIdentity>,
     allow_swap: bool,
     /// Debug builds only: keep the process dumpable so tests can inspect its
     /// memory and I/O counters from outside.
@@ -38,6 +44,7 @@ struct Args {
 
 fn parse_args() -> Option<Args> {
     let mut listen = None;
+    let mut owner = None;
     let mut allow_swap = false;
     let mut allow_inspection = false;
     let mut it = std::env::args().skip(1);
@@ -45,6 +52,7 @@ fn parse_args() -> Option<Args> {
         match a.as_str() {
             "--listen" => listen = it.next()?.parse::<SocketAddr>().ok(),
             "--allow-swap" => allow_swap = true,
+            "--owner" => owner = Some(parse_owner(&it.next()?)?),
             #[cfg(debug_assertions)]
             "--insecure-allow-inspection" => allow_inspection = true,
             _ => return None,
@@ -55,7 +63,17 @@ fn parse_args() -> Option<Args> {
     if !listen.ip().is_loopback() {
         return None;
     }
-    Some(Args { listen, allow_swap, allow_inspection })
+    Some(Args { listen, owner, allow_swap, allow_inspection })
+}
+
+/// 144 hex characters → the owner's public identity (72 bytes).
+fn parse_owner(hex: &str) -> Option<PublicIdentity> {
+    let hex = hex.trim();
+    if hex.len() != 2 * PublicIdentity::LEN || !hex.is_ascii() {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect();
+    PublicIdentity::from_bytes(&bytes?).ok()
 }
 
 fn main() -> ExitCode {
@@ -72,14 +90,15 @@ fn main() -> ExitCode {
         return ExitCode::from(4);
     }
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread().enable_all().build() else { return ExitCode::from(6) };
-    rt.block_on(run(args.listen))
+    let memory_locked = !args.allow_swap;
+    rt.block_on(run(args.listen, args.owner, memory_locked))
 }
 
-async fn run(listen: SocketAddr) -> ExitCode {
+async fn run(listen: SocketAddr, owner: Option<PublicIdentity>, memory_locked: bool) -> ExitCode {
     let Ok(listener) = TcpListener::bind(listen).await else { return ExitCode::from(3) };
     let store = Arc::new(Store::new(Limits::default()));
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
-    let cfg = ConnConfig { idle: Duration::from_secs(300), window: current_window };
+    let cfg = Arc::new(ConnConfig { idle: Duration::from_secs(300), window: current_window, owner, memory_locked });
     let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) else { return ExitCode::from(6) };
     loop {
         tokio::select! {
@@ -89,9 +108,9 @@ async fn run(listen: SocketAddr) -> ExitCode {
                 let Ok((stream, _)) = accepted else { continue };
                 let _ = stream.set_nodelay(true);
                 let Ok(permit) = slots.clone().acquire_owned().await else { continue };
-                let store = store.clone();
+                let (store, cfg) = (store.clone(), cfg.clone());
                 tokio::spawn(async move {
-                    serve(stream, &store, cfg).await;
+                    serve(stream, &store, &cfg).await;
                     drop(permit);
                 });
             }

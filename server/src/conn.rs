@@ -13,6 +13,10 @@
 //! The prekey directory (UPLOAD, GET_BUNDLE, STATUS) carries only public keys.
 //! UPLOAD and STATUS must be signed by the mailbox owner; GET_BUNDLE is open to
 //! anyone and always gets exactly one BUNDLE cell back, found or not.
+//!
+//! OWNER requests come only from the account pinned with `--owner`. They return
+//! totals (never anything about a particular account) and can erase every
+//! waiting message. Anyone else gets the same-size reply with nothing in it.
 
 use std::time::Duration;
 
@@ -23,20 +27,24 @@ use undertone_core::account::{AccountNumber, PublicIdentity};
 use undertone_core::sealed_sender::ENVELOPE_LEN;
 use undertone_core::secret::SecretBox;
 use undertone_transport::cell::{
-    CELL_LEN, ClientCell, ENVELOPE_OFFSET, FETCH_BATCH, FETCH_CONTEXT, REGISTER_CONTEXT, STATUS_CONTEXT, ServerCell, UPLOAD_CONTEXT,
-    fetch_message, kind, upload_body,
+    CELL_LEN, ClientCell, ENVELOPE_OFFSET, FETCH_BATCH, FETCH_CONTEXT, OWNER_CONTEXT, OwnerCommand, REGISTER_CONTEXT, STATUS_CONTEXT,
+    ServerCell, UPLOAD_CONTEXT, fetch_message, kind, owner_message, upload_body,
 };
 use zeroize::Zeroize;
 
 use crate::store::{Envelope, Store};
 
 /// Per-connection settings.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct ConnConfig {
     /// Close a connection that sends nothing for this long.
     pub idle: Duration,
     /// Current FETCH window (hours since the Unix epoch). Read, never stored.
     pub window: fn() -> u32,
+    /// The relay owner's identity (`--owner`), if one is configured.
+    pub owner: Option<PublicIdentity>,
+    /// Memory is locked against swap (reported to the owner).
+    pub memory_locked: bool,
 }
 
 type Cell = SecretBox<CELL_LEN>;
@@ -48,7 +56,7 @@ fn filler() -> Cell {
 }
 
 /// Serves one connection until it closes, idles out or misbehaves.
-pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, store: &Store, cfg: ConnConfig) {
+pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, store: &Store, cfg: &ConnConfig) {
     let mut buf = Cell::zeroed();
     loop {
         let read = tokio::time::timeout(cfg.idle, stream.read_exact(buf.as_mut_slice())).await;
@@ -68,7 +76,7 @@ fn mailbox_at(cell: &[u8]) -> Option<AccountNumber> {
     AccountNumber::from_bytes(bytes).ok()
 }
 
-async fn handle<S: AsyncWrite + Unpin>(stream: &mut S, cell: &Cell, store: &Store, cfg: ConnConfig) -> bool {
+async fn handle<S: AsyncWrite + Unpin>(stream: &mut S, cell: &Cell, store: &Store, cfg: &ConnConfig) -> bool {
     match cell[0] {
         kind::PUT => {
             let Some(mailbox) = mailbox_at(cell.as_slice()) else { return false };
@@ -136,6 +144,25 @@ async fn handle<S: AsyncWrite + Unpin>(stream: &mut S, cell: &Cell, store: &Stor
             };
             reply_with(stream, &reply).await
         }
+        kind::OWNER => {
+            let Ok(ClientCell::Owner { mailbox, window, nonce, command, signature }) = ClientCell::decode(cell.as_slice()) else {
+                return false;
+            };
+            let fresh = window.abs_diff((cfg.window)()) <= 1;
+            let signed = fresh
+                && cfg.owner.as_ref().is_some_and(|o| {
+                    o.account == mailbox
+                        && o.verify(OWNER_CONTEXT, &owner_message(command, mailbox, window, &nonce), &Signature::from_bytes(&signature)).is_ok()
+                });
+            // The nonce is remembered only for genuine requests, so junk can't flush it.
+            let reply = if signed && store.fresh_owner_nonce(nonce) {
+                let erased = if command == OwnerCommand::EraseWaiting { store.erase_waiting() } else { 0 };
+                Some(undertone_transport::cell::RelayStats { memory_locked: cfg.memory_locked, erased, ..store.relay_stats() })
+            } else {
+                None
+            };
+            reply_with(stream, &ServerCell::OwnerReply(reply)).await
+        }
         kind::ACK => {
             // Envelopes were already wiped when delivered; ACK is accepted for the
             // fixed traffic shape only.
@@ -199,7 +226,7 @@ mod tests {
 
     const NOW: u32 = 500_000;
     fn cfg() -> ConnConfig {
-        ConnConfig { idle: Duration::from_secs(5), window: || NOW }
+        ConnConfig { idle: Duration::from_secs(5), window: || NOW, owner: None, memory_locked: true }
     }
 
     fn register_cell(a: &Account) -> Box<[u8; CELL_LEN]> {
@@ -219,7 +246,7 @@ mod tests {
     async fn roundtrip(store: Arc<Store>, cells: Vec<Box<[u8; CELL_LEN]>>, expect_cells: usize) -> Vec<ServerCell> {
         let (mut client, server) = tokio::io::duplex(1 << 20);
         let s2 = store.clone();
-        let task = tokio::spawn(async move { serve(server, &s2, cfg()).await });
+        let task = tokio::spawn(async move { serve(server, &s2, &cfg()).await });
         for c in &cells {
             client.write_all(c.as_slice()).await.unwrap();
         }
@@ -293,13 +320,13 @@ mod tests {
         bad[CELL_LEN - 1] = 1; // non-zero padding
         let (mut client, server) = tokio::io::duplex(1 << 16);
         let s2 = store.clone();
-        let task = tokio::spawn(async move { serve(server, &s2, cfg()).await });
+        let task = tokio::spawn(async move { serve(server, &s2, &cfg()).await });
         client.write_all(bad.as_slice()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap(); // server hung up
         let mut junk = [0u8; CELL_LEN];
         junk[0] = 0x55;
         let (mut client, server) = tokio::io::duplex(1 << 16);
-        let task = tokio::spawn(async move { serve(server, &store, cfg()).await });
+        let task = tokio::spawn(async move { serve(server, &store, &cfg()).await });
         client.write_all(&junk).await.unwrap();
         tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
     }
@@ -357,6 +384,70 @@ mod tests {
         assert!(undertone_core::session::Session::initiate(&mut OsRng, &mallory, &bob.public_identity(), &b2.bundle).is_ok());
     }
 
+    fn owner_cell(signer: &Account, mailbox: AccountNumber, nonce: [u8; 32], command: OwnerCommand) -> Box<[u8; CELL_LEN]> {
+        let signature = signer.sign(OWNER_CONTEXT, &owner_message(command, mailbox, NOW, &nonce)).to_bytes();
+        ClientCell::Owner { mailbox, window: NOW, nonce, command, signature }.encode().unwrap()
+    }
+
+    #[allow(clippy::vec_box)] // cells are fixed-size arrays; boxing keeps them off the stack
+    async fn owner_roundtrip(store: Arc<Store>, cfg: ConnConfig, cells: Vec<Box<[u8; CELL_LEN]>>) -> Vec<ServerCell> {
+        let (mut client, server) = tokio::io::duplex(1 << 20);
+        let n = cells.len();
+        let task = tokio::spawn(async move { serve(server, &store, &cfg).await });
+        for c in &cells {
+            client.write_all(c.as_slice()).await.unwrap();
+        }
+        let mut out = Vec::new();
+        let mut buf = vec![0u8; CELL_LEN];
+        for _ in 0..n {
+            client.read_exact(&mut buf).await.unwrap();
+            out.push(ServerCell::decode(&buf).unwrap());
+        }
+        drop(client);
+        task.await.unwrap();
+        out
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_gets_totals_and_can_erase_waiting_messages() {
+        let store = Arc::new(Store::new(Limits::default()));
+        let owner = Account::generate_offline();
+        let bob = Account::generate_offline();
+        let mallory = Account::generate_offline();
+        roundtrip(store.clone(), vec![register_cell(&bob), put_cell(bob.number(), 1), put_cell(bob.number(), 2)], 0).await;
+        let with_owner = ConnConfig { owner: Some(owner.public_identity()), ..cfg() };
+        // Not the owner (own key, or forging the owner's number): an empty reply.
+        let got = owner_roundtrip(
+            store.clone(),
+            with_owner.clone(),
+            vec![
+                owner_cell(&mallory, mallory.number(), [1; 32], OwnerCommand::EraseWaiting),
+                owner_cell(&mallory, owner.number(), [2; 32], OwnerCommand::EraseWaiting),
+            ],
+        )
+        .await;
+        assert!(got.iter().all(|c| *c == ServerCell::OwnerReply(None)));
+        // No owner configured: nobody is the owner.
+        let got = owner_roundtrip(store.clone(), cfg(), vec![owner_cell(&owner, owner.number(), [3; 32], OwnerCommand::Status)]).await;
+        assert!(got[0] == ServerCell::OwnerReply(None));
+        assert_eq!(store.total(), 2, "nothing was erased");
+        // The owner: totals, then erase; a replayed request is refused.
+        let erase = owner_cell(&owner, owner.number(), [5; 32], OwnerCommand::EraseWaiting);
+        let got = owner_roundtrip(
+            store.clone(),
+            with_owner,
+            vec![owner_cell(&owner, owner.number(), [4; 32], OwnerCommand::Status), erase.clone(), erase],
+        )
+        .await;
+        let ServerCell::OwnerReply(Some(st)) = got[0] else { panic!("status") };
+        assert_eq!((st.accounts, st.messages_waiting, st.memory_locked, st.erased), (1, 2, true, 0));
+        let ServerCell::OwnerReply(Some(st)) = got[1] else { panic!("erase") };
+        assert_eq!((st.messages_waiting, st.erased), (0, 2));
+        assert!(got[2] == ServerCell::OwnerReply(None), "replayed request refused");
+        assert_eq!(store.total(), 0);
+        assert!(store.identity(bob.number()).is_some(), "registrations are kept");
+    }
+
     #[tokio::test]
     async fn failed_delivery_puts_envelopes_back() {
         let store = Arc::new(Store::new(Limits::default()));
@@ -365,7 +456,7 @@ mod tests {
         // A client that sends FETCH and vanishes before reading: tiny buffer, dropped.
         let (mut client, server) = tokio::io::duplex(64);
         let s2 = store.clone();
-        let task = tokio::spawn(async move { serve(server, &s2, cfg()).await });
+        let task = tokio::spawn(async move { serve(server, &s2, &cfg()).await });
         client.write_all(fetch_cell(&bob, NOW).as_slice()).await.unwrap();
         drop(client);
         task.await.unwrap();

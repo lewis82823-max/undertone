@@ -22,7 +22,7 @@ use undertone_core::prekeys::{
 use undertone_core::sealed_sender::{self, VerifiedRecipient};
 use undertone_core::session::Session;
 use undertone_core::storage::{Contact, KdfParams, Store};
-use undertone_transport::cell::DirectoryBundle;
+use undertone_transport::cell::{DirectoryBundle, OwnerCommand, RelayStats};
 use undertone_transport::directory::PrekeyPublisher;
 use undertone_transport::driver::Transport;
 use undertone_transport::network::{AnonymousNetwork, OnionAddress};
@@ -64,6 +64,44 @@ pub struct MessageItem {
     pub at: u64,
     /// Unix seconds when it disappears.
     pub expires_at: Option<u64>,
+}
+
+/// Relay totals, shown only to the relay's owner. Counts, never per account.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RelayStatus {
+    /// Registered accounts.
+    pub accounts: u32,
+    /// Messages waiting on the relay for anyone.
+    pub messages_waiting: u32,
+    /// Accounts with published keys.
+    pub directory_entries: u32,
+    /// The relay's memory is locked against swap.
+    pub memory_locked: bool,
+    /// Messages erased by this request.
+    pub erased: u32,
+}
+
+impl From<RelayStats> for RelayStatus {
+    fn from(s: RelayStats) -> Self {
+        Self {
+            accounts: s.accounts,
+            messages_waiting: s.messages_waiting,
+            directory_entries: s.directory_entries,
+            memory_locked: s.memory_locked,
+            erased: s.erased,
+        }
+    }
+}
+
+/// One line of the on-device security check.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SecurityCheck {
+    /// What was checked.
+    pub title: String,
+    /// It passed.
+    pub passed: bool,
+    /// What was found.
+    pub detail: String,
 }
 
 /// How fast messages move, traded against data and battery. Every mode sends
@@ -240,6 +278,85 @@ impl Engine {
         if let Some(net) = guard(&self.net).as_ref() {
             net.transport.set_profile(mode.profile());
         }
+    }
+
+    /// Our owner key: the public identity in hex (144 characters). Put it on the
+    /// relay with `--owner` to see its totals from this phone. Public; reveals
+    /// the account number.
+    pub fn owner_key(&self) -> Result<String, UndertoneError> {
+        let g = guard(&self.state);
+        let u = g.as_ref().ok_or(UndertoneError::Locked)?;
+        Ok(u.account.public_identity().to_bytes().iter().map(|b| format!("{b:02x}")).collect())
+    }
+
+    /// Relay totals, if the relay was started with our owner key; `None` if this
+    /// account isn't its owner. Blocks on Tor: call it off the main thread.
+    pub fn relay_status(&self) -> Result<Option<RelayStatus>, UndertoneError> {
+        self.owner_request(OwnerCommand::Status)
+    }
+
+    /// Owner only: erases every message waiting on the relay, for everyone
+    /// (each one wiped from its memory). Registrations and keys are kept.
+    pub fn relay_erase_waiting(&self) -> Result<Option<RelayStatus>, UndertoneError> {
+        self.owner_request(OwnerCommand::EraseWaiting)
+    }
+
+    /// Checks this phone's protections directly (files on disk, Tor, cover
+    /// traffic, contacts). The app adds the checks only iOS can answer.
+    pub fn security_report(&self) -> Vec<SecurityCheck> {
+        let mut out = Vec::new();
+        let mut check = |title: &str, passed: bool, detail: String| out.push(SecurityCheck { title: title.into(), passed, detail });
+
+        // 1. Every database file is encrypted: an SQLCipher file starts with
+        //    random salt, a plain SQLite file with "SQLite format 3\0".
+        let names: Vec<String> = std::fs::read_dir(&self.dir)
+            .map(|rd| rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect())
+            .unwrap_or_default();
+        let dbs: Vec<&String> = names.iter().filter(|n| n.starts_with("undertone.") && n.ends_with(".db")).collect();
+        let plain: Vec<&&String> = dbs
+            .iter()
+            .filter(|n| {
+                use std::io::Read;
+                let mut head = [0u8; 16];
+                std::fs::File::open(self.dir.join(n.as_str())).and_then(|mut f| f.read_exact(&mut head)).map(|()| &head == b"SQLite format 3\0").unwrap_or(false)
+            })
+            .collect();
+        check(
+            "Database encrypted",
+            !dbs.is_empty() && plain.is_empty(),
+            if dbs.is_empty() { "No database found".into() } else if plain.is_empty() { format!("{} file(s), none readable without your passphrase and this iPhone's Secure Enclave", dbs.len()) } else { format!("{} file(s) NOT encrypted", plain.len()) },
+        );
+        // 2. No journal files that could hold plaintext pages.
+        let side: Vec<&String> = names.iter().filter(|n| n.ends_with("-wal") || n.ends_with("-shm") || n.ends_with("-journal")).collect();
+        check("No leftover journal files", side.is_empty(), if side.is_empty() { "None on disk".into() } else { format!("{} found", side.len()) });
+
+        // 3. Tor and cover traffic.
+        let net = guard(&self.net).clone();
+        match &net {
+            Some(n) => {
+                let ready = n.transport.network_ready();
+                check("Tor connected (onion only)", ready, if ready { "Connected; nothing is ever sent outside Tor".into() } else { "Not connected yet; nothing is sent until it is".into() });
+                let s = n.transport.stats();
+                check(
+                    "Cover traffic running",
+                    s.ticks > 0 && s.starved == 0,
+                    format!("{} packets sent, all the same size; {} late (must be 0)", s.ticks, s.starved),
+                );
+            }
+            None => check("Tor connected (onion only)", false, "Tor isn't running (locked, or no relay set)".into()),
+        }
+        let mode = self.traffic_mode();
+        check("Message speed", true, format!("{mode:?}: same cover traffic and privacy in every mode"));
+
+        // 4. Contacts.
+        let contacts = guard(&self.state).as_ref().and_then(|u| u.store.contacts().ok()).unwrap_or_default();
+        let unverified = contacts.iter().filter(|c| !c.verified).count();
+        check(
+            "Contacts verified",
+            unverified == 0,
+            if contacts.is_empty() { "No contacts yet".into() } else if unverified == 0 { format!("All {} safety numbers compared", contacts.len()) } else { format!("{unverified} of {} not compared yet", contacts.len()) },
+        );
+        out
     }
 
     /// The current traffic mode.
@@ -604,6 +721,12 @@ fn decrypt_from(u: &mut Unlocked, sender: &PublicIdentity, wire: &[u8]) -> Optio
 }
 
 impl Engine {
+    fn owner_request(&self, command: OwnerCommand) -> Result<Option<RelayStatus>, UndertoneError> {
+        let net = guard(&self.net).clone().ok_or(UndertoneError::NotConnected)?;
+        let r = self.runtime.block_on(net.transport.owner_request(command)).map_err(|_| UndertoneError::NotConnected)?;
+        Ok(r.map(RelayStatus::from))
+    }
+
     /// Verifies and saves a contact and starts a session with them. `bad` is
     /// the error for keys that don't check out.
     fn add_contact_from(

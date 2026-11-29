@@ -21,6 +21,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var unread: [String: Int] = [:]
     @Published private(set) var tor: TorState = .notConfigured
     @Published private(set) var trafficMode: TrafficMode = .normal
+    /// The relay recognised this account as its owner (`--owner`).
+    @Published private(set) var isOwner = false
+    @Published private(set) var relay: RelayStatus?
+    @Published private(set) var checks: [SecurityCheck] = []
     @Published var busy = false
     @Published var errorText: String?
 
@@ -111,6 +115,9 @@ final class AppModel: ObservableObject {
         e.lock()
         contacts = []
         messages = [:]
+        isOwner = false
+        relay = nil
+        checks = []
         unread = [:]
         accountNumber = ""
         tor = .notConfigured
@@ -210,7 +217,43 @@ final class AppModel: ObservableObject {
     }
 
     fileprivate func torStatus(ready: Bool, progress: Float) {
+        let wasConnected = tor == .connected
         tor = ready ? .connected : .connecting(progress)
+        if ready && !wasConnected {
+            Task { await refreshRelay() }
+        }
+    }
+
+    // MARK: Owner
+
+    func ownerKey() -> String? { try? engine?.ownerKey() }
+
+    /// Asks the relay (over Tor, off the main thread) whether we're its owner,
+    /// and for its totals if so.
+    func refreshRelay() async {
+        guard let e = engine else { return }
+        // .failure: no answer (Tor down) — keep what we had. .success(nil): not the owner.
+        let r: Result<RelayStatus?, Error> = await Task.detached(priority: .utility) { Result { try e.relayStatus() } }.value
+        if case .success(let answer) = r {
+            relay = answer
+            isOwner = answer != nil
+        }
+    }
+
+    /// Owner only: erases every message waiting on the relay, for everyone.
+    func eraseRelayWaiting() async {
+        guard let e = engine else { return }
+        await run { () -> RelayStatus? in try e.relayEraseWaiting() } then: { r in
+            if let r { self.relay = r }
+        }
+    }
+
+    /// The engine's checks plus the ones only iOS can answer.
+    func runSecurityCheck() async {
+        guard let e = engine else { return }
+        var all = await Task.detached(priority: .utility) { e.securityReport() }.value
+        all.append(contentsOf: await DeviceChecks.run())
+        checks = all
     }
 
     // MARK: Contacts and messages

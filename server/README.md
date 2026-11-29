@@ -54,6 +54,23 @@ one-time keys handed out once, same-size not-found) and
 Bob publishes on his own, Alice finds him by number, starts a PQXDH session from
 the relay's bundle, and Bob reads her first message).
 
+## Relay owner
+
+Start the relay with `--owner <owner key>` (the 144-character key the app shows
+under the speedometer menu → *Relay owner…*). That account, and only that one,
+gets an **Owner** screen in the app with:
+
+* the relay's **totals**: accounts, messages waiting, accounts with published
+  keys, and whether memory is locked;
+* **Erase all waiting messages**: wipes every message not yet picked up, for
+  everyone. Accounts and keys stay, so nothing else breaks.
+
+Requests are signed by the owner's identity key, must be within an hour of the
+relay's clock, and each one can be used only once (replays are refused).
+Anyone else gets the same-size empty reply, so they can't tell an owner exists.
+There is deliberately nothing per-account: the relay has no idea who sent what
+or who talks to whom, so no owner control can reveal it.
+
 ## Exit codes
 
 | Code | Meaning |

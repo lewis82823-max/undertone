@@ -124,6 +124,19 @@ impl<N: AnonymousNetwork + 'static> Transport<N> {
         crate::directory::fetch_bundle(self.shared.network.as_ref(), mailbox).await
     }
 
+    /// A relay-owner request (isolated circuit). See [`crate::directory::owner_request`].
+    pub async fn owner_request(&self, command: crate::cell::OwnerCommand) -> Result<Option<crate::cell::RelayStats>, TransportError> {
+        if self.shared.suspended.load(Ordering::SeqCst) {
+            return Err(TransportError::NotConnected);
+        }
+        crate::directory::owner_request(self.shared.network.as_ref(), &self.shared.account, command).await
+    }
+
+    /// True when the anonymous network (Tor) is connected.
+    pub fn network_ready(&self) -> bool {
+        self.shared.network.is_ready()
+    }
+
     /// Real messages still waiting to go out.
     pub fn queued(&self) -> usize {
         lock(&self.shared.shaper).queued()

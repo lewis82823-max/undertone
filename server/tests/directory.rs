@@ -31,9 +31,13 @@ use undertone_transport::shaper::{TrafficProfile, is_cover};
 struct Server(Child, u16);
 impl Server {
     fn start() -> Self {
+        Self::start_with(&[])
+    }
+    fn start_with(extra: &[&str]) -> Self {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let child = Command::new(env!("CARGO_BIN_EXE_undertone-server"))
             .args(["--listen", &format!("127.0.0.1:{port}")])
+            .args(extra)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -208,4 +212,26 @@ async fn alice_finds_bob_by_number_and_messages_him() {
     // The relay refilled Bob's one-time keys as they ran low; he never ran out.
     let (opks, kems) = bob.keys.lock().unwrap().one_time_prekeys_left();
     assert!(opks > 0 && kems > 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_pinned_with_owner_flag_sees_totals_and_no_one_else_does() {
+    use undertone_transport::cell::OwnerCommand;
+    use undertone_transport::directory::owner_request;
+    let owner = Account::generate_offline();
+    let hex: String = owner.public_identity().to_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    let server = Server::start_with(&["--owner", &hex]);
+    let net = Net(server.1);
+    let st = owner_request(&net, &owner, OwnerCommand::Status).await.unwrap().expect("owner recognised");
+    assert_eq!((st.accounts, st.messages_waiting, st.erased), (0, 0, 0));
+    let stranger = Account::generate_offline();
+    assert!(owner_request(&net, &stranger, OwnerCommand::EraseWaiting).await.unwrap().is_none());
+    // A malformed --owner value is refused at start (exit code 2).
+    let status = Command::new(env!("CARGO_BIN_EXE_undertone-server"))
+        .args(["--listen", "127.0.0.1:1", "--owner", "abc"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(2));
 }

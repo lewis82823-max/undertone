@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use undertone_core::account::{AccountNumber, PublicIdentity, SignedKemPublicKey};
 use undertone_core::prekeys::{KemPreKeyPublic, OneTimePreKeyPublic, PreKeyBundle, SignedPreKeyPublic};
-use undertone_transport::cell::{DirectoryBundle, Upload};
+use undertone_transport::cell::{DirectoryBundle, RelayStats, Upload};
 use undertone_core::sealed_sender::ENVELOPE_LEN;
 use undertone_core::secret::SecretBox;
 
@@ -102,12 +102,16 @@ pub enum Registered {
 pub struct Store {
     inner: Mutex<Inner>,
     limits: Limits,
+    /// Recent owner-request nonces, so a captured request can't be replayed.
+    owner_nonces: Mutex<VecDeque<[u8; 32]>>,
 }
+
+const OWNER_NONCES_KEPT: usize = 1024;
 
 impl Store {
     /// Empty store.
     pub fn new(limits: Limits) -> Self {
-        Self { inner: Mutex::new(Inner::default()), limits }
+        Self { inner: Mutex::new(Inner::default()), limits, owner_nonces: Mutex::new(VecDeque::new()) }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -234,6 +238,42 @@ impl Store {
                 one_time_kem_prekeys: count(e.one_time_kem.len()),
             },
         )
+    }
+
+    /// Totals for the relay owner. Counts only, never per account.
+    pub fn relay_stats(&self) -> RelayStats {
+        let g = self.lock();
+        let n = |x: usize| u32::try_from(x).unwrap_or(u32::MAX);
+        RelayStats {
+            accounts: n(g.registry.len()),
+            messages_waiting: n(g.total),
+            directory_entries: n(g.directory.len()),
+            ..RelayStats::default()
+        }
+    }
+
+    /// Erases every waiting envelope (each buffer is zeroized as it's dropped).
+    /// Registrations and published keys stay, so everyone keeps working.
+    /// Returns how many were erased.
+    pub fn erase_waiting(&self) -> u32 {
+        let mut g = self.lock();
+        let erased = g.total;
+        g.boxes.clear();
+        g.total = 0;
+        u32::try_from(erased).unwrap_or(u32::MAX)
+    }
+
+    /// Records an owner-request nonce. False if it was seen before (a replay).
+    pub fn fresh_owner_nonce(&self, nonce: [u8; 32]) -> bool {
+        let mut seen = self.owner_nonces.lock().unwrap_or_else(PoisonError::into_inner);
+        if seen.contains(&nonce) {
+            return false;
+        }
+        if seen.len() >= OWNER_NONCES_KEPT {
+            seen.pop_front();
+        }
+        seen.push_back(nonce);
+        true
     }
 
     /// Envelopes waiting for one mailbox.

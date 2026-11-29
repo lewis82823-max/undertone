@@ -64,8 +64,58 @@ pub mod kind {
     pub const BUNDLE: u8 = 0x84;
     /// Server → client: directory status for the owner.
     pub const STATUS_REPLY: u8 = 0x85;
+    /// Client → server: a relay-owner request (signed by the owner's key).
+    pub const OWNER: u8 = 0x08;
+    /// Server → client: reply to OWNER (all zeros unless it came from the owner).
+    pub const OWNER_REPLY: u8 = 0x86;
 }
 use kind::{BUNDLE as T_BUNDLE, GET_BUNDLE as T_GET_BUNDLE, STATUS as T_STATUS, STATUS_REPLY as T_STATUS_REPLY, UPLOAD as T_UPLOAD};
+use kind::{OWNER as T_OWNER, OWNER_REPLY as T_OWNER_REPLY};
+
+/// Signature context for OWNER requests.
+pub const OWNER_CONTEXT: &[u8] = b"undertone/v1/owner";
+
+/// What the relay owner asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OwnerCommand {
+    /// Totals only (never anything about a particular account).
+    Status = 1,
+    /// Erase every message waiting on the relay (wiped from memory).
+    EraseWaiting = 2,
+}
+
+impl OwnerCommand {
+    fn from_u8(b: u8) -> Result<Self, TransportError> {
+        match b {
+            1 => Ok(Self::Status),
+            2 => Ok(Self::EraseWaiting),
+            _ => Err(TransportError::Malformed),
+        }
+    }
+}
+
+/// The bytes an OWNER signature covers.
+pub fn owner_message(command: OwnerCommand, mailbox: AccountNumber, window: u32, nonce: &[u8; 32]) -> Vec<u8> {
+    let mut m = vec![command as u8];
+    m.extend_from_slice(&fetch_message(mailbox, window, nonce));
+    m
+}
+
+/// Relay totals, as reported to its owner. Counts only: the relay has nothing
+/// else to report (no addresses, no times, no sender information).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct RelayStats {
+    /// Registered accounts (mailboxes).
+    pub accounts: u32,
+    /// Messages waiting to be picked up (all accounts together).
+    pub messages_waiting: u32,
+    /// Accounts with keys published in the directory.
+    pub directory_entries: u32,
+    /// The relay's memory is locked (never swapped to disk).
+    pub memory_locked: bool,
+    /// Messages erased by this request (EraseWaiting only).
+    pub erased: u32,
+}
 use undertone_core::account::SignedKemPublicKey;
 use undertone_core::prekeys::{KemPreKeyPublic, OneTimePreKeyPublic, PreKeyBundle, SignedPreKeyPublic};
 
@@ -230,6 +280,19 @@ pub enum ClientCell {
         /// Whose bundle.
         mailbox: AccountNumber,
     },
+    /// A relay-owner request.
+    Owner {
+        /// The owner's account number.
+        mailbox: AccountNumber,
+        /// Coarse time window.
+        window: u32,
+        /// Random; the relay refuses a nonce it has already seen.
+        nonce: [u8; 32],
+        /// What to do.
+        command: OwnerCommand,
+        /// Signature over [`owner_message`], context [`OWNER_CONTEXT`].
+        signature: [u8; 64],
+    },
     /// Ask how many of our one-time prekeys the directory still holds.
     Status {
         /// Our mailbox.
@@ -260,6 +323,7 @@ impl core::fmt::Debug for ClientCell {
             Self::Upload { .. } => "ClientCell::Upload(..)",
             Self::GetBundle { .. } => "ClientCell::GetBundle(..)",
             Self::Status { .. } => "ClientCell::Status(..)",
+            Self::Owner { .. } => "ClientCell::Owner(..)",
         })
     }
 }
@@ -287,6 +351,9 @@ pub enum ServerCell {
         /// One-time ML-KEM prekeys left.
         one_time_kem_prekeys: u16,
     },
+    /// Reply to OWNER: `None` unless the request came from the relay's owner
+    /// (the same size either way).
+    OwnerReply(Option<RelayStats>),
 }
 
 impl core::fmt::Debug for ServerCell {
@@ -296,6 +363,7 @@ impl core::fmt::Debug for ServerCell {
             Self::Filler => "ServerCell::Filler",
             Self::Bundle(_) => "ServerCell::Bundle(..)",
             Self::StatusReply { .. } => "ServerCell::StatusReply(..)",
+            Self::OwnerReply(_) => "ServerCell::OwnerReply(..)",
         })
     }
 }
@@ -391,6 +459,14 @@ impl ClientCell {
                 v.extend_from_slice(nonce);
                 v.extend_from_slice(signature);
             }
+            Self::Owner { mailbox, window, nonce, command, signature } => {
+                v.push(T_OWNER);
+                v.extend_from_slice(&mailbox.to_bytes());
+                v.extend_from_slice(&window.to_be_bytes());
+                v.extend_from_slice(nonce);
+                v.push(*command as u8);
+                v.extend_from_slice(signature);
+            }
             Self::Ack { mailbox, ids } => {
                 if ids.len() > MAX_ACK_IDS {
                     return Err(TransportError::Malformed);
@@ -432,6 +508,13 @@ impl ClientCell {
                 mailbox: mailbox(&mut r)?,
                 window: u32::from_be_bytes(r.arr::<4>()?),
                 nonce: r.arr::<32>()?,
+                signature: r.arr::<64>()?,
+            },
+            T_OWNER => Self::Owner {
+                mailbox: mailbox(&mut r)?,
+                window: u32::from_be_bytes(r.arr::<4>()?),
+                nonce: r.arr::<32>()?,
+                command: OwnerCommand::from_u8(r.u8()?)?,
                 signature: r.arr::<64>()?,
             },
             T_ACK => {
@@ -476,6 +559,16 @@ impl ServerCell {
                 v.extend_from_slice(&one_time_prekeys.to_be_bytes());
                 v.extend_from_slice(&one_time_kem_prekeys.to_be_bytes());
             }
+            Self::OwnerReply(stats) => {
+                v.push(T_OWNER_REPLY);
+                let st = stats.unwrap_or_default();
+                v.push(u8::from(stats.is_some()));
+                v.extend_from_slice(&st.accounts.to_be_bytes());
+                v.extend_from_slice(&st.messages_waiting.to_be_bytes());
+                v.extend_from_slice(&st.directory_entries.to_be_bytes());
+                v.push(u8::from(st.memory_locked));
+                v.extend_from_slice(&st.erased.to_be_bytes());
+            }
         }
         finish(v)
     }
@@ -514,6 +607,22 @@ impl ServerCell {
                     one_time_kem_prekeys: u16::from_be_bytes(r.arr::<2>()?),
                 }
             }
+            T_OWNER_REPLY => {
+                let flag = |b: u8| match b {
+                    0 => Ok(false),
+                    1 => Ok(true),
+                    _ => Err(TransportError::Malformed),
+                };
+                let is_owner = flag(r.u8()?)?;
+                let st = RelayStats {
+                    accounts: u32::from_be_bytes(r.arr::<4>()?),
+                    messages_waiting: u32::from_be_bytes(r.arr::<4>()?),
+                    directory_entries: u32::from_be_bytes(r.arr::<4>()?),
+                    memory_locked: flag(r.u8()?)?,
+                    erased: u32::from_be_bytes(r.arr::<4>()?),
+                };
+                Self::OwnerReply(if is_owner { Some(st) } else { None })
+            }
             _ => return Err(TransportError::Malformed),
         };
         r.end()?;
@@ -539,6 +648,7 @@ mod tests {
             ClientCell::Register { identity: [5; 72], signature: [6; 64] },
             ClientCell::GetBundle { mailbox: acct(77) },
             ClientCell::Status { mailbox: acct(3), window: 4, nonce: [1; 32], signature: [2; 64] },
+            ClientCell::Owner { mailbox: acct(3), window: 4, nonce: [1; 32], command: OwnerCommand::EraseWaiting, signature: [2; 64] },
         ];
         for c in cells {
             let b = c.encode().unwrap();
@@ -590,7 +700,13 @@ mod tests {
             let c = ServerCell::Bundle(Some(Box::new(b)));
             assert!(ServerCell::decode(c.encode().unwrap().as_slice()).unwrap() == c);
         }
-        for c in [ServerCell::Bundle(None), ServerCell::StatusReply { has_entry: true, one_time_prekeys: 63, one_time_kem_prekeys: 2 }] {
+        let stats = RelayStats { accounts: 5, messages_waiting: 7, directory_entries: 3, memory_locked: true, erased: 2 };
+        for c in [
+            ServerCell::Bundle(None),
+            ServerCell::StatusReply { has_entry: true, one_time_prekeys: 63, one_time_kem_prekeys: 2 },
+            ServerCell::OwnerReply(None),
+            ServerCell::OwnerReply(Some(stats)),
+        ] {
             assert!(ServerCell::decode(c.encode().unwrap().as_slice()).unwrap() == c);
         }
     }
