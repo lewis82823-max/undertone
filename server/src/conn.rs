@@ -171,6 +171,7 @@ mod tests {
         ClientCell::Put { mailbox: to, envelope: Box::new([fill; ENVELOPE_LEN]) }.encode().unwrap()
     }
 
+    #[allow(clippy::vec_box)] // cells are fixed-size arrays; boxing keeps them off the stack
     async fn roundtrip(store: Arc<Store>, cells: Vec<Box<[u8; CELL_LEN]>>, expect_cells: usize) -> Vec<ServerCell> {
         let (mut client, server) = tokio::io::duplex(1 << 20);
         let s2 = store.clone();
