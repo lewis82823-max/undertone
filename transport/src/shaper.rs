@@ -12,6 +12,15 @@
 //! * **Destinations**: cover recipients are drawn from the same distribution as the
 //!   user's real recipients (recent counts, with smoothing). Otherwise extra
 //!   traffic to the one person you talk to most would give real messages away.
+//! * **One-tick hold**: a real message is never sent on the first tick after it
+//!   was queued, only from the second one on. Without this, the inspection paradox
+//!   leaks: a message queued at a random moment lands in a gap between ticks with
+//!   probability proportional to the gap's length, so the cell that carries it
+//!   follows a gap twice as long as usual on average. Holding it one tick means the gap
+//!   before its cell starts at a tick, and Poisson gaps have no memory, so that gap
+//!   is a fresh one that says nothing. Cost: about one extra tick of latency.
+//!   (Found by the integration test's timing distinguisher; proved in
+//!   `tests::one_tick_hold_removes_the_inspection_paradox`.)
 //! * **Equal work per tick**: cover envelopes are built *ahead of time* into a small
 //!   pool, so a tick sends a ready-made cell whether it's real or cover. Building
 //!   cover at tick time would make cover go out measurably later than real messages.
@@ -82,10 +91,19 @@ impl TrafficProfile {
 /// A real message waiting for its tick.
 #[derive(Clone)]
 pub struct Outgoing {
+    /// Tick count when it was queued (set by the shaper).
+    queued_at_tick: u64,
     /// Recipient mailbox.
     pub mailbox: AccountNumber,
     /// Sealed Sender envelope (already end-to-end encrypted and sealed).
     pub envelope: Box<[u8; ENVELOPE_LEN]>,
+}
+
+impl Outgoing {
+    /// A real envelope for `mailbox`.
+    pub fn new(mailbox: AccountNumber, envelope: Box<[u8; ENVELOPE_LEN]>) -> Self {
+        Self { queued_at_tick: 0, mailbox, envelope }
+    }
 }
 
 impl core::fmt::Debug for Outgoing {
@@ -199,6 +217,9 @@ pub struct Shaper {
     pool: VecDeque<(Box<[u8; CELL_LEN]>, Purpose)>,
     pool_target: usize,
     weights: HashMap<AccountNumber, f64>,
+    /// Scheduled ticks so far (every call to `take_tick`).
+    ticks: u64,
+    hold: bool,
 }
 
 /// Decay applied to destination weights on every real send (half-life ≈ 35 sends).
@@ -208,7 +229,7 @@ impl Shaper {
     /// New shaper. `max_queue` bounds the real messages held in memory while Tor
     /// is down. Beyond that, `enqueue` fails; nothing is ever sent another way.
     pub fn new(profile: TrafficProfile, max_queue: usize) -> Self {
-        Self { profile, queue: VecDeque::new(), max_queue, pool: VecDeque::new(), pool_target: 8, weights: HashMap::new() }
+        Self { profile, queue: VecDeque::new(), max_queue, pool: VecDeque::new(), pool_target: 8, weights: HashMap::new(), ticks: 0, hold: true }
     }
 
     /// Current profile.
@@ -222,7 +243,8 @@ impl Shaper {
     }
 
     /// Queues a real envelope for the next send tick.
-    pub fn enqueue(&mut self, out: Outgoing) -> Result<(), TransportError> {
+    pub fn enqueue(&mut self, mut out: Outgoing) -> Result<(), TransportError> {
+        out.queued_at_tick = self.ticks;
         if self.queue.len() >= self.max_queue {
             return Err(TransportError::QueueFull);
         }
@@ -257,10 +279,14 @@ impl Shaper {
     /// mark it as real. The pool is refilled in the background, so this only
     /// happens if the device can't keep up with the profile's rate.
     pub fn take_tick(&mut self) -> Result<Option<Tick>, TransportError> {
+        self.ticks += 1;
         if self.pool.is_empty() {
             return Ok(None);
         }
-        if let Some(out) = self.queue.pop_front() {
+        // One-tick hold: the first tick after queueing never carries the message.
+        let eligible = self.queue.front().is_some_and(|o| !self.hold || self.ticks >= o.queued_at_tick + 2);
+        if eligible {
+            let Some(out) = self.queue.pop_front() else { return Ok(None) };
             let cell = ClientCell::Put { mailbox: out.mailbox, envelope: out.envelope.clone() }.encode()?;
             return Ok(Some(Tick::Real(out, cell)));
         }
@@ -269,7 +295,15 @@ impl Shaper {
 
     /// Puts a real message back at the front after a failed send.
     pub fn requeue_front(&mut self, out: Outgoing) {
+        // It already waited out its hold; it may go on the next tick.
         self.queue.push_front(out);
+    }
+
+    /// Turns the one-tick hold off. **Leaks timing**: only for tests that show why
+    /// the hold exists.
+    #[doc(hidden)]
+    pub fn disable_hold_for_tests(&mut self) {
+        self.hold = false;
     }
 
     /// Tops up the cover pool. Call *between* ticks, so the work never lands on a tick.
@@ -335,11 +369,13 @@ mod tests {
         let mut s = Shaper::new(TrafficProfile::FOREGROUND, 10);
         s.refill(&mut OsRng, &f).unwrap();
         assert!(matches!(s.take_tick().unwrap(), Some(Tick::Cover(_, Purpose::Send))));
-        s.enqueue(Outgoing { mailbox: bob.number(), envelope: Box::new([5u8; ENVELOPE_LEN]) }).unwrap();
+        s.enqueue(Outgoing::new(bob.number(), Box::new([5u8; ENVELOPE_LEN]))).unwrap();
+        assert!(matches!(s.take_tick().unwrap(), Some(Tick::Cover(..))), "held for one tick");
         assert!(matches!(s.take_tick().unwrap(), Some(Tick::Real(..))));
         // With the pool empty, nothing is sent, not even a waiting real message.
         while s.take_tick().unwrap().is_some() {}
-        s.enqueue(Outgoing { mailbox: bob.number(), envelope: Box::new([5u8; ENVELOPE_LEN]) }).unwrap();
+        s.enqueue(Outgoing::new(bob.number(), Box::new([5u8; ENVELOPE_LEN]))).unwrap();
+        s.take_tick().unwrap(); // the hold tick
         assert!(s.take_tick().unwrap().is_none(), "an empty pool must not reveal a real message");
         s.refill(&mut OsRng, &f).unwrap();
         assert!(matches!(s.take_tick().unwrap(), Some(Tick::Real(..))));
@@ -380,7 +416,7 @@ mod tests {
         let mut s = Shaper::new(TrafficProfile::FOREGROUND, 1000);
         let favourite = contacts[2].0.number();
         for _ in 0..60 {
-            s.enqueue(Outgoing { mailbox: favourite, envelope: Box::new([0u8; ENVELOPE_LEN]) }).unwrap();
+            s.enqueue(Outgoing::new(favourite, Box::new([0u8; ENVELOPE_LEN]))).unwrap();
         }
         let mut to_fav = 0;
         let n = 400;
@@ -393,10 +429,76 @@ mod tests {
         assert!(to_fav > n * 8 / 10, "{to_fav}/{n}");
     }
 
+    /// Virtual-time simulation: Poisson ticks, users sending at random moments.
+    /// Returns the KS p-value comparing the gap before real cells with the gap
+    /// before cover cells, as a server would see them.
+    fn inspection_paradox_p_value(hold: bool) -> f64 {
+        let me = Arc::new(Account::generate_offline());
+        let (bob, to_bob) = contact();
+        let f = CoverFactory::new(&mut OsRng, me, vec![to_bob]).unwrap();
+        let mut s = Shaper::new(TrafficProfile::FOREGROUND, 100_000);
+        if !hold {
+            s.disable_hold_for_tests();
+        }
+        s.refill(&mut OsRng, &f).unwrap();
+        let cover_cell = s.pool.front().unwrap().clone();
+        let mean = Duration::from_millis(1000);
+        let (mut t_tick, mut t_user) = (0.0f64, 0.0f64);
+        let mut last_tick = 0.0f64;
+        let (mut real_gaps, mut cover_gaps) = (Vec::new(), Vec::new());
+        while real_gaps.len() < 20_000 {
+            t_tick += exponential(&mut OsRng, mean).as_secs_f64();
+            while t_user < t_tick {
+                s.enqueue(Outgoing::new(bob.number(), Box::new([1u8; ENVELOPE_LEN]))).unwrap();
+                t_user += exponential(&mut OsRng, mean * 6).as_secs_f64();
+            }
+            while s.pool.len() < 2 {
+                s.pool.push_back(cover_cell.clone()); // content is irrelevant here; keep it fast
+            }
+            let gap = t_tick - last_tick;
+            last_tick = t_tick;
+            match s.take_tick().unwrap() {
+                Some(Tick::Real(..)) => real_gaps.push(gap),
+                Some(Tick::Cover(..)) => cover_gaps.push(gap),
+                None => {}
+            }
+        }
+        ks_p(&real_gaps, &cover_gaps)
+    }
+
+    fn ks_p(a: &[f64], b: &[f64]) -> f64 {
+        let (mut a, mut b) = (a.to_vec(), b.to_vec());
+        a.sort_by(f64::total_cmp);
+        b.sort_by(f64::total_cmp);
+        let (n, m) = (a.len() as f64, b.len() as f64);
+        let (mut i, mut j, mut d) = (0, 0, 0f64);
+        while i < a.len() && j < b.len() {
+            let x = a[i].min(b[j]);
+            while i < a.len() && a[i] <= x { i += 1; }
+            while j < b.len() && b[j] <= x { j += 1; }
+            d = d.max((i as f64 / n - j as f64 / m).abs());
+        }
+        let ne = n * m / (n + m);
+        let l = (ne.sqrt() + 0.12 + 0.11 / ne.sqrt()) * d;
+        (1..=100).map(|k| { let k = k as f64; 2.0 * (-1f64).powf(k - 1.0) * (-2.0 * k * k * l * l).exp() }).sum::<f64>().clamp(0.0, 1.0)
+    }
+
+    #[test]
+    fn one_tick_hold_removes_the_inspection_paradox() {
+        let without = inspection_paradox_p_value(false);
+        assert!(without < 1e-12, "control: without the hold the leak must be obvious (p = {without:e})");
+        // With the hold: 20,000 real cells, and the server still can't tell. Run it a
+        // few times; under "no leak" each p-value is uniform, so the median ≫ 1e-4.
+        let mut ps: Vec<f64> = (0..5).map(|_| inspection_paradox_p_value(true)).collect();
+        ps.sort_by(f64::total_cmp);
+        println!("without hold: p = {without:e}; with hold (5 runs): {ps:?}");
+        assert!(ps[0] > 1e-5 && ps[2] > 0.01, "hold must remove the timing leak: {ps:?}");
+    }
+
     #[test]
     fn queue_is_bounded() {
         let mut s = Shaper::new(TrafficProfile::FOREGROUND, 2);
-        let o = || Outgoing { mailbox: AccountNumber::from_u64(1).unwrap(), envelope: Box::new([0u8; ENVELOPE_LEN]) };
+        let o = || Outgoing::new(AccountNumber::from_u64(1).unwrap(), Box::new([0u8; ENVELOPE_LEN]));
         s.enqueue(o()).unwrap();
         s.enqueue(o()).unwrap();
         assert!(matches!(s.enqueue(o()), Err(TransportError::QueueFull)));

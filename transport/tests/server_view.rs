@@ -302,7 +302,7 @@ async fn control_work_after_cover_ticks_leaks_timing() {
             let to = pick_real_destination(&p);
             let env = real_envelope(&p, to);
             real.insert(env.clone());
-            shaper.enqueue(undertone_transport::shaper::Outgoing { mailbox: p.contacts[to].0.number(), envelope: Box::new(env.try_into().unwrap()) }).unwrap();
+            shaper.enqueue(undertone_transport::shaper::Outgoing::new(p.contacts[to].0.number(), Box::new(env.try_into().unwrap()))).unwrap();
         }
         let tick = shaper.take_tick().unwrap().unwrap();
         stream.write_all(tick.cell().as_slice()).await.unwrap();

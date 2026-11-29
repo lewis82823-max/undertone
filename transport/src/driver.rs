@@ -7,6 +7,8 @@
 //!   stay queued in memory.
 //! * **Ticks are on an absolute Poisson schedule** (`next = previous + random delay`),
 //!   so nothing the loop does, such as writing or opening a stream, shifts later ticks.
+//! * **Real messages wait at least one tick** (see `shaper`: the inspection
+//!   paradox), so when the user pressed send never shows in the timing.
 //! * **Every tick does the same work**: take one ready-made cell and write it. Cover
 //!   is built by a separate background task, never on the send path. (An earlier
 //!   version rebuilt cover right after each cover tick. That made the gap *after*
@@ -96,7 +98,7 @@ impl<N: AnonymousNetwork + 'static> Transport<N> {
     /// Queues a sealed envelope for the next send tick. Never sends directly.
     pub fn send(&self, mailbox: AccountNumber, envelope: Vec<u8>) -> Result<(), TransportError> {
         let envelope: Box<[u8; ENVELOPE_LEN]> = Box::new(envelope.try_into().map_err(|_| TransportError::Malformed)?);
-        lock(&self.shared.shaper).enqueue(Outgoing { mailbox, envelope })
+        lock(&self.shared.shaper).enqueue(Outgoing::new(mailbox, envelope))
     }
 
     /// Real messages still waiting to go out.
