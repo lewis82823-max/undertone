@@ -34,8 +34,9 @@ cargo build --manifest-path ffi/Cargo.toml --release --lib --target "$TARGET"
 echo "==> Generating Swift bindings (UniFFI)"
 rm -rf Generated
 mkdir -p Generated/Swift Generated/include Generated/bindings
-cargo run --manifest-path ffi/Cargo.toml --release --features bindgen --bin uniffi-bindgen -- \
-  generate --library "$LIB" --language swift --out-dir Generated/bindings
+# Run from ffi/: library mode calls `cargo metadata`, which needs the crate's Cargo.toml.
+(cd ffi && cargo run --release --features bindgen --bin uniffi-bindgen -- \
+  generate --library "../$LIB" --language swift --out-dir ../Generated/bindings)
 mv Generated/bindings/*.swift Generated/Swift/
 mv Generated/bindings/*.h Generated/include/
 # Xcode wants the module map named module.modulemap inside the headers folder.
