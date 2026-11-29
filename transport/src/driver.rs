@@ -109,8 +109,8 @@ impl<N: AnonymousNetwork + 'static> Transport<N> {
         lock(&self.shared.shaper).stats()
     }
 
-    /// Publishes our prekeys to the relay's directory (checked and topped up on
-    /// every new fetch stream).
+    /// Publishes our prekeys to the relay's directory (checked and topped up
+    /// with every mailbox fetch).
     pub fn set_publisher(&self, publisher: Arc<dyn PrekeyPublisher>) {
         *lock(&self.shared.publisher) = Some(publisher);
     }
@@ -254,13 +254,16 @@ async fn fetch_once<N: AnonymousNetwork>(
         let signature = s.account.sign(REGISTER_CONTEXT, &identity).to_bytes();
         let reg = ClientCell::Register { identity, signature }.encode()?;
         st.write_all(reg.as_slice()).await.map_err(|_| TransportError::NotConnected)?;
-        let publisher = lock(&s.publisher).clone();
-        if let Some(p) = publisher {
-            crate::directory::maintain(&mut st, &s.account, p.as_ref()).await?;
-        }
         *stream = Some(st);
     }
     let st = stream.as_mut().ok_or(TransportError::NotConnected)?;
+    // Directory upkeep on every fetch: one STATUS cell and its reply each time
+    // (the same shape whether or not anything needs uploading), then uploads
+    // only if the relay lost our entry or one-time keys are running low.
+    let publisher = lock(&s.publisher).clone();
+    if let Some(p) = publisher {
+        crate::directory::maintain(st, &s.account, p.as_ref()).await?;
+    }
     let mailbox = s.account.number();
     let window = hours_since_epoch();
     let mut nonce = [0u8; 32];

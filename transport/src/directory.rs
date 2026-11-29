@@ -1,6 +1,6 @@
 //! Client side of the relay's prekey directory.
 //!
-//! * **Publishing**: when a fetch stream opens, the client asks how many of its
+//! * **Publishing**: with every mailbox fetch, the client asks how many of its
 //!   one-time keys the directory still holds (STATUS, signed), uploads its entry
 //!   if the relay doesn't have one (e.g. after a restart, since the relay is RAM-only)
 //!   and tops up one-time keys. Every UPLOAD is signed by the identity key.

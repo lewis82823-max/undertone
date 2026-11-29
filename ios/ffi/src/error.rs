@@ -15,6 +15,9 @@ pub enum UndertoneError {
     /// The invite code is damaged or not an Undertone invite.
     #[error("invalid invite code")]
     InvalidInvite,
+    /// The relay's directory has no account with that number.
+    #[error("account not found")]
+    NotFound,
     /// No such contact.
     #[error("unknown contact")]
     UnknownContact,

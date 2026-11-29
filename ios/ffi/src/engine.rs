@@ -14,12 +14,16 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rand_core::OsRng;
-use undertone_core::account::{Account, AccountNumber, PublicIdentity};
-use undertone_core::prekeys::{KemPreKey, PreKeyBundle, PreKeyStore, SignedPreKey};
+use rand_core::{OsRng, RngCore};
+use undertone_core::account::{Account, AccountNumber, PublicIdentity, SignedKemPublicKey};
+use undertone_core::prekeys::{
+    KemPreKey, KemPreKeyPublic, OneTimePreKey, OneTimePreKeyPublic, PreKeyBundle, PreKeyStore, SignedPreKey, SignedPreKeyPublic,
+};
 use undertone_core::sealed_sender::{self, VerifiedRecipient};
 use undertone_core::session::Session;
 use undertone_core::storage::{Contact, KdfParams, Store};
+use undertone_transport::cell::DirectoryBundle;
+use undertone_transport::directory::PrekeyPublisher;
 use undertone_transport::driver::Transport;
 use undertone_transport::network::{AnonymousNetwork, OnionAddress};
 use undertone_transport::shaper::{TrafficProfile, is_cover};
@@ -230,37 +234,22 @@ impl Engine {
     /// Adds a contact from their invite code and starts a session.
     pub fn add_contact(&self, invite: String, name: String) -> Result<ContactInfo, UndertoneError> {
         let inv = card::decode(&invite)?;
-        let contact = {
-            let mut g = guard(&self.state);
-            let u = g.as_mut().ok_or(UndertoneError::Locked)?;
-            let id = inv.bundle.identity.clone();
-            if id.account == u.account.number() {
-                return Err(UndertoneError::InvalidInvite);
-            }
-            // Both checks verify every signature against the identity in the invite.
-            VerifiedRecipient::new(&id, &inv.sealed_key).map_err(|_| UndertoneError::InvalidInvite)?;
-            let session = Session::initiate(&mut OsRng, &u.account, &id, &inv.bundle).map_err(|_| UndertoneError::InvalidInvite)?;
-            let existing = u.store.contact(id.account)?;
-            if existing.as_ref().is_some_and(|c| c.identity != id) {
-                // Same account number, different keys: never silently replace.
-                return Err(UndertoneError::InvalidInvite);
-            }
-            let clean: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
-            let c = Contact {
-                identity: id.clone(),
-                name: if clean.trim().is_empty() { "Contact".into() } else { clean },
-                verified: existing.as_ref().is_some_and(|c| c.verified),
-                disappear_after_secs: existing.and_then(|c| c.disappear_after_secs),
-            };
-            u.store.save_contact(&c)?;
-            u.store.save_contact_key(id.account, &inv.sealed_key)?;
-            if u.store.load_session(id.account)?.is_none() {
-                u.store.save_session(&session)?;
-            }
-            c
-        };
-        self.refresh_cover_contacts();
-        Ok(info(&contact))
+        self.add_contact_from(&inv.sealed_key, &inv.bundle, &name, UndertoneError::InvalidInvite)
+    }
+
+    /// Adds a contact by account number, looking up their keys in the relay's
+    /// directory over Tor. Blocks until the lookup finishes (call it off the main
+    /// thread). The relay could hand out someone else's keys, so the contact
+    /// stays unverified until the safety numbers are compared in person.
+    pub fn add_contact_by_number(&self, account_number: String, name: String) -> Result<ContactInfo, UndertoneError> {
+        let a = AccountNumber::parse(&account_number).map_err(|_| UndertoneError::NotFound)?;
+        if guard(&self.state).as_ref().ok_or(UndertoneError::Locked)?.account.number() == a {
+            return Err(UndertoneError::NotFound);
+        }
+        let net = guard(&self.net).clone().ok_or(UndertoneError::NotConnected)?;
+        let found = self.runtime.block_on(net.transport.fetch_bundle(a)).map_err(|_| UndertoneError::NotConnected)?;
+        let d = found.ok_or(UndertoneError::NotFound)?;
+        self.add_contact_from(&d.sealed_sender_key, &d.bundle, &name, UndertoneError::NotFound)
     }
 
     /// Contacts, by name.
@@ -367,7 +356,9 @@ impl Engine {
         let network = Arc::new(TorNetwork::new(&cfg, onion, port).map_err(|_| UndertoneError::NotConnected)?);
         let (transport, mut incoming) =
             Transport::start(network.clone(), account, contacts, TrafficProfile::FOREGROUND, MAX_QUEUE).map_err(|_| UndertoneError::Internal)?;
-        *guard(&self.net) = Some(Arc::new(Net { transport }));
+        transport.set_publisher(Arc::new(Publisher { state: self.state.clone() }));
+        let net = Arc::new(Net { transport });
+        *guard(&self.net) = Some(net.clone());
 
         let listener = self.listener.clone();
         let net2 = network.clone();
@@ -390,11 +381,23 @@ impl Engine {
         let listener = self.listener.clone();
         self.runtime.spawn(async move {
             while let Some(d) = incoming.recv().await {
-                if let Some(from) = ingest(&state, d.envelope.as_slice()) {
-                    let l = guard(&listener).clone();
-                    if let Some(l) = l {
-                        l.on_message(from.to_string());
-                    }
+                let Some(got) = ingest(&state, d.envelope.as_slice()) else { continue };
+                if got.new_contact {
+                    // We can read them but can't answer until we have their Sealed
+                    // Sender key: look it up (own isolated circuit) in the background.
+                    let (state, net) = (state.clone(), net.clone());
+                    tokio::spawn(async move {
+                        if let Ok(Some(d)) = net.transport.fetch_bundle(got.from).await
+                            && learn_key(&state, &d)
+                            && let Some(rs) = guard(&state).as_ref().and_then(|u| recipients(&u.store).ok())
+                        {
+                            net.transport.set_contacts(rs);
+                        }
+                    });
+                }
+                let l = guard(&listener).clone();
+                if let Some(l) = l {
+                    l.on_message(got.from.to_string());
                 }
             }
         });
@@ -422,10 +425,20 @@ fn recipients(store: &Store<'static, Keys>) -> Result<Vec<VerifiedRecipient>, Un
     Ok(out)
 }
 
-/// Opens an envelope from our mailbox and stores the message. Returns the
-/// sender if it was a real message from a known contact. Cover, strangers and
-/// anything that doesn't decrypt are dropped silently.
-fn ingest(state: &Mutex<Option<Unlocked>>, envelope: &[u8]) -> Option<AccountNumber> {
+/// A message that was stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ingested {
+    pub(crate) from: AccountNumber,
+    /// The sender wasn't a contact: they were added, unverified, from this
+    /// first message, and their Sealed Sender key still has to be looked up.
+    pub(crate) new_contact: bool,
+}
+
+/// Opens an envelope from our mailbox and stores the message. Cover traffic,
+/// anything that doesn't decrypt, and a known number with different keys are
+/// dropped silently. Someone new is accepted only with a valid first message
+/// (a PQXDH start against our published prekeys), and becomes an unverified contact.
+fn ingest(state: &Mutex<Option<Unlocked>>, envelope: &[u8]) -> Option<Ingested> {
     let mut g = guard(state);
     let u = g.as_mut()?;
     let opened = sealed_sender::open(&u.account, envelope).ok()?;
@@ -433,16 +446,86 @@ fn ingest(state: &Mutex<Option<Unlocked>>, envelope: &[u8]) -> Option<AccountNum
         return None;
     }
     let sender = opened.sender.clone();
-    let contact = u.store.contact(sender.account).ok()??;
-    if contact.identity != sender {
-        return None;
-    }
     let wire = opened.content.as_slice();
+    let (contact, new_contact) = match u.store.contact(sender.account).ok()? {
+        Some(c) if c.identity == sender => (c, false),
+        Some(_) => return None,
+        None if Session::is_first_message(wire) && sender.account != u.account.number() => {
+            let digits = sender.account.to_string();
+            let tail: String = digits.chars().filter(char::is_ascii_digit).skip(12).collect();
+            (Contact { identity: sender.clone(), name: format!("New contact ·{tail}"), verified: false, disappear_after_secs: None }, true)
+        }
+        None => return None,
+    };
     let plaintext = decrypt_from(u, &sender, wire)?;
+    if new_contact {
+        // Saved only once the first message has decrypted (and its one-time
+        // keys were consumed), so junk can't create contacts.
+        u.store.save_contact(&contact).ok()?;
+    }
     let at = now();
     let expires = contact.disappear_after_secs.map(|s| at + u64::from(s));
     u.store.insert_message(sender.account, false, &plaintext, at, expires).ok()?;
-    Some(sender.account)
+    Some(Ingested { from: sender.account, new_contact })
+}
+
+/// Saves a contact's Sealed Sender key from a directory lookup, if it belongs to
+/// the identity we already have for them. Returns true if saved.
+fn learn_key(state: &Mutex<Option<Unlocked>>, d: &DirectoryBundle) -> bool {
+    let g = guard(state);
+    let Some(u) = g.as_ref() else { return false };
+    let id = &d.bundle.identity;
+    let Ok(Some(c)) = u.store.contact(id.account) else { return false };
+    c.identity == *id
+        && VerifiedRecipient::new(id, &d.sealed_sender_key).is_ok()
+        && u.store.save_contact_key(id.account, &d.sealed_sender_key).is_ok()
+}
+
+/// Hands our public prekeys to the transport, which keeps the relay's directory
+/// stocked. Private halves are generated and saved here first, in the encrypted
+/// store; only public keys leave.
+struct Publisher {
+    state: Arc<Mutex<Option<Unlocked>>>,
+}
+
+/// One-time key ids are random (never 0 or the fixed ids of the long-lived keys),
+/// so a relay can't tell how many keys an account has ever published.
+fn fresh_id(taken: impl Fn(u32) -> bool) -> Option<u32> {
+    (0..16).map(|_| OsRng.next_u32()).find(|&id| id > LAST_RESORT_KEM_ID.max(SPK_ID) && !taken(id))
+}
+
+impl PrekeyPublisher for Publisher {
+    fn entry(&self) -> Option<(SignedKemPublicKey, SignedPreKeyPublic, KemPreKeyPublic)> {
+        let g = guard(&self.state);
+        let u = g.as_ref()?;
+        let spk = u.store.signed_prekey(SPK_ID).ok()??.public();
+        let lr = u.store.kem_prekey(LAST_RESORT_KEM_ID).ok()??.public();
+        Some((u.account.signed_kem_public_key(), spk, lr))
+    }
+
+    fn one_time(&self, x25519: usize, ml_kem: usize) -> (Vec<OneTimePreKeyPublic>, Vec<KemPreKeyPublic>) {
+        let g = guard(&self.state);
+        let Some(u) = g.as_ref() else { return (Vec::new(), Vec::new()) };
+        let mut opks = Vec::with_capacity(x25519);
+        for _ in 0..x25519 {
+            let Some(id) = fresh_id(|id| u.store.one_time_prekey(id).ok().flatten().is_some()) else { break };
+            let k = OneTimePreKey::generate(&mut OsRng, id);
+            if u.store.add_one_time_prekey(&k).is_err() {
+                break;
+            }
+            opks.push(k.public());
+        }
+        let mut kems = Vec::with_capacity(ml_kem);
+        for _ in 0..ml_kem {
+            let Some(id) = fresh_id(|id| u.store.kem_prekey(id).ok().flatten().is_some()) else { break };
+            let k = KemPreKey::generate(&mut OsRng, &u.account, id, false);
+            if u.store.add_kem_prekey(&k).is_err() {
+                break;
+            }
+            kems.push(k.public());
+        }
+        (opks, kems)
+    }
 }
 
 fn decrypt_from(u: &mut Unlocked, sender: &PublicIdentity, wire: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
@@ -481,6 +564,50 @@ fn decrypt_from(u: &mut Unlocked, sender: &PublicIdentity, wire: &[u8]) -> Optio
 }
 
 impl Engine {
+    /// Verifies and saves a contact and starts a session with them. `bad` is
+    /// the error for keys that don't check out.
+    fn add_contact_from(
+        &self,
+        sealed_key: &SignedKemPublicKey,
+        bundle: &PreKeyBundle,
+        name: &str,
+        bad: UndertoneError,
+    ) -> Result<ContactInfo, UndertoneError> {
+        let contact = {
+            let mut g = guard(&self.state);
+            let u = g.as_mut().ok_or(UndertoneError::Locked)?;
+            let id = bundle.identity.clone();
+            if id.account == u.account.number() {
+                return Err(bad);
+            }
+            // Both checks verify every signature against the identity in the bundle.
+            if VerifiedRecipient::new(&id, sealed_key).is_err() {
+                return Err(bad);
+            }
+            let Ok(session) = Session::initiate(&mut OsRng, &u.account, &id, bundle) else { return Err(bad) };
+            let existing = u.store.contact(id.account)?;
+            if existing.as_ref().is_some_and(|c| c.identity != id) {
+                // Same account number, different keys: never silently replace.
+                return Err(bad);
+            }
+            let clean: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
+            let c = Contact {
+                identity: id.clone(),
+                name: if clean.trim().is_empty() { "Contact".into() } else { clean },
+                verified: existing.as_ref().is_some_and(|c| c.verified),
+                disappear_after_secs: existing.and_then(|c| c.disappear_after_secs),
+            };
+            u.store.save_contact(&c)?;
+            u.store.save_contact_key(id.account, sealed_key)?;
+            if u.store.load_session(id.account)?.is_none() {
+                u.store.save_session(&session)?;
+            }
+            c
+        };
+        self.refresh_cover_contacts();
+        Ok(info(&contact))
+    }
+
     fn update_contact(&self, account_number: &str, f: impl FnOnce(&mut Contact)) -> Result<(), UndertoneError> {
         let a = parse_account(account_number)?;
         let g = guard(&self.state);
@@ -524,7 +651,37 @@ impl Engine {
     /// Test hook: deliver an envelope as if fetched from the mailbox.
     #[cfg(test)]
     pub(crate) fn ingest_for_tests(&self, envelope: &[u8]) -> Option<AccountNumber> {
+        ingest(&self.state, envelope).map(|i| i.from)
+    }
+
+    /// Test hook: what a relay holding our published keys would hand out
+    /// (the server's own logic is tested in `server/`).
+    #[cfg(test)]
+    #[allow(clippy::unwrap_used)]
+    pub(crate) fn directory_bundle_for_tests(&self, with_one_time: bool) -> DirectoryBundle {
+        let p = Publisher { state: self.state.clone() };
+        let (sealed_sender_key, signed_prekey, last_resort) = p.entry().unwrap();
+        let (mut opks, mut kems) = if with_one_time { p.one_time(1, 1) } else { (Vec::new(), Vec::new()) };
+        let identity = guard(&self.state).as_ref().unwrap().account.public_identity();
+        DirectoryBundle {
+            sealed_sender_key,
+            bundle: PreKeyBundle { identity, signed_prekey, kem_prekey: kems.pop().unwrap_or(last_resort), one_time_prekey: opks.pop() },
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn add_contact_from_directory_for_tests(&self, d: &DirectoryBundle, name: &str) -> Result<ContactInfo, UndertoneError> {
+        self.add_contact_from(&d.sealed_sender_key, &d.bundle, name, UndertoneError::NotFound)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ingest_full_for_tests(&self, envelope: &[u8]) -> Option<Ingested> {
         ingest(&self.state, envelope)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn learn_key_for_tests(&self, d: &DirectoryBundle) -> bool {
+        learn_key(&self.state, d)
     }
 }
 

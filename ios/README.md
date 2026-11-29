@@ -74,12 +74,15 @@ software stand-in in `ffi/src/enclave.rs` and `ffi/src/engine/tests.rs`).
 | Notifications | None. Nothing about messages ever reaches Apple's push service. Messages are fetched only while the app is open. |
 
 ## Status: read before relying on it
-* **Rust bridge: compiled and tested** on Linux. 8 tests in `ffi/` pass:
+* **Rust bridge: compiled and tested** on Linux. 9 tests in `ffi/` pass:
   * two phones exchanging invite codes and messages both ways, including a
     simultaneous start;
   * cover traffic, strangers and tampered envelopes dropped silently;
   * lock/unlock; wrong passphrase and wrong Secure Enclave refused;
   * invite validation, disappearing messages, size limits;
+  * adding a contact from the relay's directory, a stranger's first message
+    creating an unverified contact, their key looked up before replying, one-time
+    keys deleted once used;
   * ECIES wrap/unwrap against a software Enclave stand-in.
 * **Swift bindings: generated and checked.** `uniffi-bindgen` (the same command
   `build-ios.sh` runs) generated the Swift API from the compiled library. Every engine
@@ -90,6 +93,9 @@ software stand-in in `ffi/src/enclave.rs` and `ffi/src/engine/tests.rs`).
   written. Expect small fixes (warnings, an API detail) on the first Xcode build.
   `build-ios.sh` (cross-compiling OpenSSL, SQLCipher and ring for
   `aarch64-apple-ios`) is also untested until it runs on a Mac.
-* Contacts are added by exchanging invite codes (the relay has no prekey directory yet).
+* Contacts are added **by account number** (keys from the relay's prekey
+  directory, over Tor) or by exchanging invite codes. Either way they start
+  unverified: compare safety numbers in person. Someone new who writes first shows up
+  as "New contact ·1234", unverified; you can reply once their key has been looked up.
 * iOS gives apps no background networking without push, so messages arrive only while
   Undertone is open.

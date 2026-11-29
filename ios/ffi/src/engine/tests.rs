@@ -157,3 +157,63 @@ fn too_long_messages_are_refused_before_anything_changes() {
     assert!(matches!(alice.engine.send_message(b_num.clone(), b"hi".to_vec()), Err(UndertoneError::NotConnected)));
     assert!(texts(&alice, &b_num).is_empty());
 }
+
+#[test]
+fn contacts_by_number_through_the_directory_and_first_contact_from_strangers() {
+    let (alice, bob) = (phone(), phone());
+    let (a_num, b_num) = (alice.engine.account_number().unwrap(), bob.engine.account_number().unwrap());
+    // Bob's published bundle, with one-time keys, as the relay would serve it.
+    let bob_dir = bob.engine.directory_bundle_for_tests(true);
+    let opk_id = bob_dir.bundle.one_time_prekey.as_ref().unwrap().id;
+    let kem_id = bob_dir.bundle.kem_prekey.id;
+    assert!(opk_id > 1 && kem_id > 1 && !bob_dir.bundle.kem_prekey.last_resort);
+    let c = alice.engine.add_contact_from_directory_for_tests(&bob_dir, "Bob").unwrap();
+    assert!(!c.verified, "directory contacts start unverified");
+    assert_eq!(c.account_number, b_num);
+
+    // Alice writes first; Bob has never heard of her.
+    let env = alice.engine.compose(AccountNumber::parse(&b_num).unwrap(), b"hi bob, it's alice").unwrap();
+    let got = bob.engine.ingest_full_for_tests(&env).unwrap();
+    assert!(got.new_contact && got.from.to_string() == a_num);
+    let added = bob.engine.contacts().unwrap();
+    assert_eq!(added.len(), 1);
+    assert!(!added[0].verified && added[0].name.starts_with("New contact ·"));
+    assert_eq!(texts(&bob, &a_num), vec![(false, "hi bob, it's alice".into())]);
+    {
+        // The one-time keys Alice used are gone from Bob's phone.
+        let g = guard(&bob.engine.state);
+        let u = g.as_ref().unwrap();
+        assert!(u.store.one_time_prekey(opk_id).unwrap().is_none());
+        assert!(u.store.kem_prekey(kem_id).unwrap().is_none());
+        assert!(u.store.kem_prekey(LAST_RESORT_KEM_ID).unwrap().is_some(), "last resort stays");
+    }
+    // The same envelope again (a replay) does nothing.
+    assert!(bob.engine.ingest_full_for_tests(&env).is_none());
+
+    // Bob can't answer until he has Alice's Sealed Sender key.
+    assert!(matches!(bob.engine.compose(AccountNumber::parse(&a_num).unwrap(), b"x"), Err(UndertoneError::UnknownContact)));
+    // A lookup that returns someone else's keys is refused; Alice's own is accepted.
+    let mallory = phone();
+    assert!(!bob.engine.learn_key_for_tests(&mallory.engine.directory_bundle_for_tests(false)));
+    assert!(bob.engine.learn_key_for_tests(&alice.engine.directory_bundle_for_tests(false)));
+    let reply = bob.engine.compose(AccountNumber::parse(&a_num).unwrap(), b"hello alice").unwrap();
+    let got = alice.engine.ingest_full_for_tests(&reply).unwrap();
+    assert!(!got.new_contact);
+    assert_eq!(texts(&alice, &b_num), vec![(true, "hi bob, it's alice".into()), (false, "hello alice".into())]);
+    // And on: the session keeps going both ways.
+    let env = alice.engine.compose(AccountNumber::parse(&b_num).unwrap(), b"again").unwrap();
+    assert!(!bob.engine.ingest_full_for_tests(&env).unwrap().new_contact);
+
+    // Last-resort only (no one-time keys left) still works for a new person.
+    let carol = phone();
+    carol.engine.add_contact_from_directory_for_tests(&bob.engine.directory_bundle_for_tests(false), "Bob").unwrap();
+    let env = carol.engine.compose(AccountNumber::parse(&b_num).unwrap(), b"from carol").unwrap();
+    assert!(bob.engine.ingest_full_for_tests(&env).unwrap().new_contact);
+    // A bundle with a broken signature is refused.
+    let mut bad = alice.engine.directory_bundle_for_tests(false);
+    bad.bundle.signed_prekey.id ^= 1;
+    assert!(matches!(carol.engine.add_contact_from_directory_for_tests(&bad, "x"), Err(UndertoneError::NotFound)));
+    // add_contact_by_number needs Tor.
+    assert!(matches!(carol.engine.add_contact_by_number(a_num.clone(), "A".into()), Err(UndertoneError::NotConnected)));
+    assert!(matches!(carol.engine.add_contact_by_number("12".into(), "A".into()), Err(UndertoneError::NotFound)));
+}

@@ -165,6 +165,7 @@ final class AppModel: ObservableObject {
         case .TooLong?: return "That message is too long. Split it into shorter messages."
         case .Locked?: return "Undertone is locked."
         case .AlreadyExists?: return "An account already exists on this iPhone."
+        case .NotFound?: return "No Undertone account with that number. Check the 16 digits."
         case .UnknownContact?: return "Unknown contact."
         default: return "Something went wrong."
         }
@@ -216,6 +217,21 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Looks the number up in the relay's directory over Tor (a few seconds),
+    /// off the main thread. The contact starts unverified.
+    func addContact(number: String, name: String) async -> Bool {
+        guard let e = engine else { return false }
+        var added = false
+        await run { () -> Bool in
+            _ = try e.addContactByNumber(accountNumber: number, name: name)
+            return true
+        } then: { ok in
+            added = ok
+            self.reloadContacts()
+        }
+        return added
+    }
+
     func safetyNumber(_ c: ContactInfo) -> String { (try? engine?.safetyNumber(accountNumber: c.accountNumber)) ?? "" }
 
     func setVerified(_ c: ContactInfo, _ v: Bool) {
@@ -241,6 +257,10 @@ final class AppModel: ObservableObject {
     }
 
     fileprivate func received(from account: String) {
+        // Someone new wrote first: the engine added them, unverified.
+        if !contacts.contains(where: { $0.accountNumber == account }) {
+            reloadContacts()
+        }
         if openConversation == account {
             reloadMessages(account)
         } else {

@@ -23,6 +23,37 @@ weekly) as the effective expiry.
 connection. If the connection dies after that write but before the phone reads it,
 that message is lost. That is the price of erasing on pickup.
 
+## Prekey directory
+
+So people can be added by account number alone, the relay also keeps a directory
+of **public** prekeys, in RAM like everything else:
+
+| | |
+|---|---|
+| Publishing | The phone sends signed UPLOAD cells: its Sealed Sender key, signed prekey, last-resort ML-KEM key, and batches of one-time X25519 / ML-KEM keys. Every UPLOAD is signed by the account's identity key (registered first), with an hour window; forged or stale uploads are dropped silently. With every mailbox fetch the phone sends a signed STATUS and tops up when fewer than 20 X25519 / 4 ML-KEM one-time keys are left. |
+| Looking up | GET_BUNDLE (anyone may ask) gets exactly one BUNDLE cell back, found or not, always 3,486 bytes. Each one-time key is handed to exactly one requester and then forgotten; when they run out, the last-resort ML-KEM key is used and the X25519 one-time key is left out. |
+| Caps | 64 one-time X25519 and 10 one-time ML-KEM keys per account, 100,000 accounts with an entry (≈2.1 GB at the caps). |
+| After a restart | The directory is empty; each phone sees `has_entry = false` on its next fetch and publishes again. |
+
+**Trust:** the relay can't forge signatures, but it *can* answer a lookup with an
+entirely different identity it made up (a man in the middle). Phones therefore add
+directory contacts as **unverified** until the safety numbers are compared in
+person. The same goes for someone new who writes first.
+
+**Known limits:**
+* Lookups aren't rate-limited, so anyone can drain an account's one-time keys
+  (after that, sessions fall back to the last-resort key, which still works but
+  gives up the extra forward secrecy of the one-time keys).
+* Anyone can ask whether an account number exists. Numbers are 16 random digits,
+  so guessing them is impractical, but a known number is a reachable number.
+
+Tests: `store::directory_hands_out_each_one_time_key_once_then_last_resort`,
+`conn::directory_publish_status_and_lookup` (forged/stale uploads, forged STATUS,
+one-time keys handed out once, same-size not-found) and
+`tests/directory.rs` (the real binary and the real transport on two "phones":
+Bob publishes on his own, Alice finds him by number, starts a PQXDH session from
+the relay's bundle, and Bob reads her first message).
+
 ## Exit codes
 
 | Code | Meaning |
@@ -59,8 +90,7 @@ that message is lost. That is the price of erasing on pickup.
 
 ## Not done yet
 
-* Prekey directory (contacts currently exchange invite codes out of band).
 * Anonymous rate limiting (Privacy-Pass-style tokens): today anyone who knows an
-  account number can fill that mailbox up to its cap.
+  account number can fill that mailbox up to its cap, or drain its one-time keys.
 * Hosting the onion service inside the binary with Arti (needs Arti's onion-service
   key manager, so that the key isn't on disk).

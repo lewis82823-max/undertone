@@ -105,34 +105,65 @@ struct TorPill: View {
     }
 }
 
-/// Swap invite codes (copied with a 60-second clipboard expiry).
+/// Add someone by their account number (looked up in the relay's directory) or
+/// by swapping invite codes (copied with a 60-second clipboard expiry).
 struct AddContactView: View {
+    enum Method: String, CaseIterable { case number = "Account number", invite = "Invite code" }
+
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @State private var method = Method.number
+    @State private var number = ""
     @State private var invite = ""
     @State private var name = ""
     @State private var copied = false
+
+    private var digits: String { number.filter(\.isNumber) }
+    private var canAdd: Bool {
+        switch method {
+        case .number: return digits.count == 16 && !model.busy
+        case .invite: return !invite.isEmpty
+        }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Button(copied ? "Copied · clears in 60 s" : "Copy my invite code") {
-                        if let code = model.inviteCode() {
-                            ExpiringPasteboard.copy(code)
-                            copied = true
-                        }
+                    Picker("Add by", selection: $method) {
+                        ForEach(Method.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
-                } header: { Text("1 · Send yours") } footer: {
-                    Text("Share it through any channel. It contains only public keys, but it reveals your account number.")
+                    .pickerStyle(.segmented)
                 }
-                Section {
-                    TextField("Paste their invite code", text: $invite, axis: .vertical)
-                        .lineLimit(3...6).font(.system(.footnote, design: .monospaced)).sensitiveInput()
-                    TextField("Their name (only on this phone)", text: $name).sensitiveInput()
-                } header: { Text("2 · Add theirs") } footer: {
-                    Text("Then compare safety numbers in person to make sure no one is in the middle.")
+                switch method {
+                case .number:
+                    Section {
+                        TextField("16-digit account number", text: $number)
+                            .keyboardType(.numberPad).font(.system(.body, design: .monospaced)).sensitiveInput()
+                        TextField("Their name (only on this phone)", text: $name).sensitiveInput()
+                    } footer: {
+                        Text("Their keys are fetched from your relay over Tor. The relay can't read your messages, but it could hand out the wrong keys, so compare safety numbers in person before trusting this chat.")
+                    }
+                case .invite:
+                    Section {
+                        Button(copied ? "Copied · clears in 60 s" : "Copy my invite code") {
+                            if let code = model.inviteCode() {
+                                ExpiringPasteboard.copy(code)
+                                copied = true
+                            }
+                        }
+                    } header: { Text("1 · Send yours") } footer: {
+                        Text("Share it through any channel. It contains only public keys, but it reveals your account number.")
+                    }
+                    Section {
+                        TextField("Paste their invite code", text: $invite, axis: .vertical)
+                            .lineLimit(3...6).font(.system(.footnote, design: .monospaced)).sensitiveInput()
+                        TextField("Their name (only on this phone)", text: $name).sensitiveInput()
+                    } header: { Text("2 · Add theirs") } footer: {
+                        Text("Then compare safety numbers in person to make sure no one is in the middle.")
+                    }
                 }
+                if model.busy { HStack { ProgressView(); Text("Looking up over Tor…").foregroundStyle(Theme.muted) } }
                 if let e = model.errorText { Text(e).foregroundStyle(Theme.warn) }
             }
             .scrollContentBackground(.hidden)
@@ -143,9 +174,16 @@ struct AddContactView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") {
-                        if model.addContact(invite: invite, name: name) { invite = ""; dismiss() }
+                        switch method {
+                        case .number:
+                            Task {
+                                if await model.addContact(number: digits, name: name) { number = ""; dismiss() }
+                            }
+                        case .invite:
+                            if model.addContact(invite: invite, name: name) { invite = ""; dismiss() }
+                        }
                     }
-                    .disabled(invite.isEmpty)
+                    .disabled(!canAdd)
                 }
             }
         }

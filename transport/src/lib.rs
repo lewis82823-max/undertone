@@ -8,6 +8,7 @@
 //! * [`shaper`]: one Poisson send schedule; real messages replace cover traffic;
 //!   cover is made of genuine envelopes to real contacts.
 //! * [`driver`]: the send and fetch loops.
+//! * [`directory`]: publishing our prekeys to the relay and looking up others'.
 //!
 //! **No clearnet, ever.** The crate has no socket, DNS or HTTP code (a test scans
 //! the source to keep it that way). The only network implementation is Arti
