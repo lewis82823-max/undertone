@@ -38,6 +38,9 @@ use crate::error::UndertoneError;
 const SPK_ID: u32 = 1;
 const LAST_RESORT_KEM_ID: u32 = 1;
 const MAX_QUEUE: usize = 256;
+/// Longest a one-off request to the relay (lookup, owner request) may take
+/// before the app reports it unreachable instead of waiting forever.
+const RELAY_REQUEST_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A contact, as shown in the chat list.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -427,7 +430,11 @@ impl Engine {
             return Err(UndertoneError::NotFound);
         }
         let net = guard(&self.net).clone().ok_or(UndertoneError::NotConnected)?;
-        let found = self.runtime.block_on(net.transport.fetch_bundle(a)).map_err(|_| UndertoneError::NotConnected)?;
+        let found = self
+            .runtime
+            .block_on(tokio::time::timeout(RELAY_REQUEST_LIMIT, net.transport.fetch_bundle(a)))
+            .map_err(|_| UndertoneError::NotConnected)?
+            .map_err(|_| UndertoneError::NotConnected)?;
         let d = found.ok_or(UndertoneError::NotFound)?;
         self.add_contact_from(&d.sealed_sender_key, &d.bundle, &name, UndertoneError::NotFound)
     }
@@ -739,7 +746,11 @@ fn decrypt_from(u: &mut Unlocked, sender: &PublicIdentity, wire: &[u8]) -> Optio
 impl Engine {
     fn owner_request(&self, command: OwnerCommand) -> Result<Option<RelayStatus>, UndertoneError> {
         let net = guard(&self.net).clone().ok_or(UndertoneError::NotConnected)?;
-        let r = self.runtime.block_on(net.transport.owner_request(command)).map_err(|_| UndertoneError::NotConnected)?;
+        let r = self
+            .runtime
+            .block_on(tokio::time::timeout(RELAY_REQUEST_LIMIT, net.transport.owner_request(command)))
+            .map_err(|_| UndertoneError::NotConnected)?
+            .map_err(|_| UndertoneError::NotConnected)?;
         Ok(r.map(RelayStatus::from))
     }
 
