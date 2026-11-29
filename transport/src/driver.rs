@@ -19,7 +19,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use rand_core::{OsRng, RngCore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -244,9 +244,11 @@ fn hours_since_epoch() -> u32 {
 async fn fetch_once<N: AnonymousNetwork>(
     s: &Shared<N>,
     stream: &mut Option<Box<dyn ServerStream>>,
+    last_check: &mut Option<Instant>,
     tx: &mpsc::Sender<Delivered>,
 ) -> Result<(), TransportError> {
     if stream.is_none() {
+        *last_check = None;
         let mut st = s.network.open(Purpose::Fetch).await?;
         // The server keeps registrations in RAM only (lost on restart), so claim
         // our mailbox on every new fetch stream. Same fixed-size cell as always.
@@ -257,12 +259,15 @@ async fn fetch_once<N: AnonymousNetwork>(
         *stream = Some(st);
     }
     let st = stream.as_mut().ok_or(TransportError::NotConnected)?;
-    // Directory upkeep on every fetch: one STATUS cell and its reply each time
-    // (the same shape whether or not anything needs uploading), then uploads
-    // only if the relay lost our entry or one-time keys are running low.
+    // Directory upkeep on a new stream and then every DIRECTORY_CHECK_EVERY: one
+    // STATUS cell and its reply (the same shape whether or not anything needs
+    // uploading), then uploads only if the relay lost our entry or one-time
+    // keys are running low.
+    let due = last_check.is_none_or(|t| t.elapsed() >= crate::directory::DIRECTORY_CHECK_EVERY);
     let publisher = lock(&s.publisher).clone();
-    if let Some(p) = publisher {
+    if due && let Some(p) = publisher {
         crate::directory::maintain(st, &s.account, p.as_ref()).await?;
+        *last_check = Some(Instant::now());
     }
     let mailbox = s.account.number();
     let window = hours_since_epoch();
@@ -289,6 +294,7 @@ async fn fetch_once<N: AnonymousNetwork>(
 
 async fn fetch_loop<N: AnonymousNetwork>(s: Arc<Shared<N>>, tx: mpsc::Sender<Delivered>) {
     let mut stream: Option<Box<dyn ServerStream>> = None;
+    let mut last_check: Option<Instant> = None;
     while !s.stopped.load(Ordering::SeqCst) {
         let delay = lock(&s.shaper).next_fetch_delay(&mut OsRng);
         tokio::time::sleep(delay).await;
@@ -296,7 +302,7 @@ async fn fetch_loop<N: AnonymousNetwork>(s: Arc<Shared<N>>, tx: mpsc::Sender<Del
             stream = None;
             continue;
         }
-        if fetch_once(&s, &mut stream, &tx).await.is_err() {
+        if fetch_once(&s, &mut stream, &mut last_check, &tx).await.is_err() {
             stream = None;
         }
     }

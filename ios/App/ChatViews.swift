@@ -44,6 +44,20 @@ struct ChatsView: View {
             ToolbarItem(placement: .topBarLeading) {
                 Button { model.lock() } label: { Image(systemName: "lock") }.accessibilityLabel("Lock now")
             }
+            ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                    Picker("Message speed", selection: Binding(get: { model.trafficMode },
+                                                               set: { model.setTrafficMode($0) })) {
+                        ForEach(TrafficMode.choices, id: \.self) { m in
+                            Text("\(m.title) · \(m.detail)").tag(m)
+                        }
+                    }
+                    Text("Same privacy in every mode: the decoy traffic just runs faster or slower.")
+                } label: {
+                    Image(systemName: model.trafficMode == .fast ? "hare" : (model.trafficMode == .lowData ? "tortoise" : "speedometer"))
+                }
+                .accessibilityLabel("Message speed: \(model.trafficMode.title)")
+            }
         }
         .sheet(isPresented: $adding) { AddContactView().environmentObject(model) }
     }
@@ -359,5 +373,42 @@ struct SafetyNumberView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
         .privacySensitive()
+    }
+}
+
+/// The speed setting, as shown in the Chats menu.
+extension TrafficMode {
+    static let choices: [TrafficMode] = [.fast, .normal, .lowData]
+
+    var title: String {
+        switch self {
+        case .fast: return "Fast"
+        case .normal: return "Normal"
+        case .lowData: return "Low data"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .fast: return "3–7 s, ~29 MB/hour"
+        case .normal: return "10–30 s, ~7 MB/hour"
+        case .lowData: return "30–90 s, ~2 MB/hour"
+        }
+    }
+
+    var storageKey: String {
+        switch self {
+        case .fast: return "fast"
+        case .normal: return "normal"
+        case .lowData: return "lowData"
+        }
+    }
+
+    init(storageKey: String?) {
+        switch storageKey {
+        case "fast": self = .fast
+        case "lowData": self = .lowData
+        default: self = .normal
+        }
     }
 }

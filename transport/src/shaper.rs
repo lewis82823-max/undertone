@@ -65,6 +65,14 @@ pub struct TrafficProfile {
 }
 
 impl TrafficProfile {
+    /// Fast: a send tick every second on average, a fetch every 4–6 s. Messages
+    /// usually arrive in 3–7 s. About 28 MB/hour of cells (≈29 MB with Tor's
+    /// framing) while the app is open. Same cover traffic, so the same privacy.
+    pub const FAST: Self = Self {
+        send_mean: Duration::from_secs(1),
+        fetch_interval: Duration::from_secs(4),
+        fetch_jitter: Duration::from_secs(2),
+    };
     /// App in the foreground: a send tick every 4 s on average, a fetch every
     /// 20–25 s. About 6.5 MB/hour of cells; with Tor's framing (514-byte cells
     /// carrying 498 bytes, plus TLS) about 7 MB/hour.
@@ -74,7 +82,7 @@ impl TrafficProfile {
         fetch_jitter: Duration::from_secs(5),
     };
     /// Low-data / battery saver: a tick every 15 s, a fetch every 60–75 s.
-    /// About 2 MB/hour of cells (≈2.1 MB with Tor framing). Real messages wait
+    /// About 2.2 MB/hour of cells (≈2.3 MB with Tor framing). Real messages wait
     /// 15 s on average for their tick.
     pub const LOW_DATA: Self = Self {
         send_mean: Duration::from_secs(15),
@@ -89,7 +97,9 @@ impl TrafficProfile {
         let fetch_period = (self.fetch_interval + self.fetch_jitter / 2).as_secs_f64().max(0.001);
         // FETCH + FETCH_BATCH responses + ACK per fetch.
         let fetch_cells = hour / fetch_period * (2.0 + crate::cell::FETCH_BATCH as f64);
-        ((sends + fetch_cells) * CELL_LEN as f64) as u64
+        // Prekey-directory STATUS + reply, about once per DIRECTORY_CHECK_EVERY.
+        let status_cells = hour / crate::directory::DIRECTORY_CHECK_EVERY.as_secs_f64() * 2.0;
+        ((sends + fetch_cells + status_cells) * CELL_LEN as f64) as u64
     }
 }
 
@@ -546,8 +556,10 @@ mod tests {
     fn profiles_fit_a_mobile_data_budget() {
         let fg = TrafficProfile::FOREGROUND.bytes_per_hour();
         let low = TrafficProfile::LOW_DATA.bytes_per_hour();
-        // The documented figures: ~6.5 MB/h and ~2 MB/h of cells.
+        let fast = TrafficProfile::FAST.bytes_per_hour();
+        // The documented figures: ~6.5 MB/h, ~2.2 MB/h and ~28 MB/h of cells.
         assert!((6_000_000..7_000_000).contains(&fg), "fg {fg}");
-        assert!((1_800_000..2_100_000).contains(&low), "low {low}");
+        assert!((1_900_000..2_300_000).contains(&low), "low {low}");
+        assert!((26_000_000..30_000_000).contains(&fast), "fast {fast}");
     }
 }

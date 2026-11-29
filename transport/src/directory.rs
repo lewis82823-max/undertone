@@ -1,6 +1,7 @@
 //! Client side of the relay's prekey directory.
 //!
-//! * **Publishing**: with every mailbox fetch, the client asks how many of its
+//! * **Publishing**: on each new fetch stream and then every
+//!   [`DIRECTORY_CHECK_EVERY`], the client asks how many of its
 //!   one-time keys the directory still holds (STATUS, signed), uploads its entry
 //!   if the relay doesn't have one (e.g. after a restart, since the relay is RAM-only)
 //!   and tops up one-time keys. Every UPLOAD is signed by the identity key.
@@ -21,6 +22,11 @@ use crate::cell::{
     fetch_message, upload_body,
 };
 use crate::network::{AnonymousNetwork, Purpose, ServerStream};
+
+/// How often the client checks its directory entry (STATUS) on an open fetch
+/// stream; also on every new fetch stream. Not every fetch: in the Fast profile
+/// that would add two cells every few seconds for nothing.
+pub const DIRECTORY_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Keep at least this many one-time X25519 prekeys published; top up to the target.
 pub const REFILL_BELOW_OPKS: u16 = 20;

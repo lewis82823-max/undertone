@@ -20,6 +20,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var messages: [String: [MessageItem]] = [:]
     @Published private(set) var unread: [String: Int] = [:]
     @Published private(set) var tor: TorState = .notConfigured
+    @Published private(set) var trafficMode: TrafficMode = .normal
     @Published var busy = false
     @Published var errorText: String?
 
@@ -44,6 +45,9 @@ final class AppModel: ObservableObject {
             let e = try Engine(dataDir: dir.path, keys: SecureEnclaveKeystore())
             e.setListener(listener: Listener(model: self))
             engine = e
+            let saved = TrafficMode(storageKey: UserDefaults.standard.string(forKey: Self.trafficModeKey))
+            e.setTrafficMode(mode: saved)
+            trafficMode = saved
             phase = e.hasAccount() ? .unlock : .create
         } catch {
             phase = .noSecureEnclave
@@ -169,6 +173,17 @@ final class AppModel: ObservableObject {
         case .UnknownContact?: return "Unknown contact."
         default: return "Something went wrong."
         }
+    }
+
+    // MARK: Speed
+
+    private static let trafficModeKey = "trafficMode"
+
+    /// Only ever called when the user picks a mode, never automatically.
+    func setTrafficMode(_ mode: TrafficMode) {
+        engine?.setTrafficMode(mode: mode)
+        trafficMode = mode
+        UserDefaults.standard.set(mode.storageKey, forKey: Self.trafficModeKey)
     }
 
     // MARK: Tor

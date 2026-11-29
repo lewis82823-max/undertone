@@ -66,6 +66,28 @@ pub struct MessageItem {
     pub expires_at: Option<u64>,
 }
 
+/// How fast messages move, traded against data and battery. Every mode sends
+/// the same kind of cover traffic, so privacy is the same in all three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TrafficMode {
+    /// Messages usually arrive in 3–7 s. About 29 MB/hour while open.
+    Fast,
+    /// Usually 10–30 s. About 7 MB/hour while open.
+    Normal,
+    /// Usually 30–90 s. About 2.3 MB/hour while open.
+    LowData,
+}
+
+impl TrafficMode {
+    fn profile(self) -> TrafficProfile {
+        match self {
+            Self::Fast => TrafficProfile::FAST,
+            Self::Normal => TrafficProfile::FOREGROUND,
+            Self::LowData => TrafficProfile::LOW_DATA,
+        }
+    }
+}
+
 /// Callbacks into Swift (on a background thread; hop to the main actor there).
 #[uniffi::export(with_foreign)]
 pub trait EventListener: Send + Sync {
@@ -97,6 +119,7 @@ pub struct Engine {
     state: Arc<Mutex<Option<Unlocked>>>,
     net: Mutex<Option<Arc<Net>>>,
     listener: Arc<Mutex<Option<Arc<dyn EventListener>>>>,
+    mode: Mutex<TrafficMode>,
     runtime: tokio::runtime::Runtime,
 }
 
@@ -140,6 +163,7 @@ impl Engine {
             state: Arc::new(Mutex::new(None)),
             net: Mutex::new(None),
             listener: Arc::new(Mutex::new(None)),
+            mode: Mutex::new(TrafficMode::Normal),
             runtime,
         }))
     }
@@ -205,6 +229,22 @@ impl Engine {
         if let Some(net) = guard(&self.net).as_ref() {
             net.transport.on_foreground();
         }
+    }
+
+    /// Chooses Fast / Normal / Low data. Works locked or unlocked; applies at
+    /// once if Tor is running, otherwise when it starts. The app should call it
+    /// only when the user changes the setting (never on its own, e.g. when a
+    /// chat opens: changing the rate in response to activity would reveal it).
+    pub fn set_traffic_mode(&self, mode: TrafficMode) {
+        *guard(&self.mode) = mode;
+        if let Some(net) = guard(&self.net).as_ref() {
+            net.transport.set_profile(mode.profile());
+        }
+    }
+
+    /// The current traffic mode.
+    pub fn traffic_mode(&self) -> TrafficMode {
+        *guard(&self.mode)
     }
 
     /// Receives callbacks for new messages and Tor status.
@@ -355,7 +395,7 @@ impl Engine {
         let cfg = MobileTorConfig::new(state_dir.into(), cache_dir.into());
         let network = Arc::new(TorNetwork::new(&cfg, onion, port).map_err(|_| UndertoneError::NotConnected)?);
         let (transport, mut incoming) =
-            Transport::start(network.clone(), account, contacts, TrafficProfile::FOREGROUND, MAX_QUEUE).map_err(|_| UndertoneError::Internal)?;
+            Transport::start(network.clone(), account, contacts, self.traffic_mode().profile(), MAX_QUEUE).map_err(|_| UndertoneError::Internal)?;
         transport.set_publisher(Arc::new(Publisher { state: self.state.clone() }));
         let net = Arc::new(Net { transport });
         *guard(&self.net) = Some(net.clone());

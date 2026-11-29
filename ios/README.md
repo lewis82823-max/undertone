@@ -81,6 +81,7 @@ software stand-in in `ffi/src/enclave.rs` and `ffi/src/engine/tests.rs`).
 | Keyboard | Third-party keyboards are refused app-wide. Sensitive fields have no autocorrect (so nothing goes into the keyboard's learned words), autofill, inline predictions or spell-check. |
 | Screenshots | iOS doesn't let apps block them. The app shows an alert after one is taken. |
 | Files | Data lives in Application Support with `FileProtectionType.complete` (unreadable while the device is locked) and is excluded from backups. File sharing is off. |
+| Speed | Chats → speedometer menu: **Fast** (messages in ~3–7 s, ~29 MB/hour while open), **Normal** (~10–30 s, ~7 MB/hour) or **Low data** (~30–90 s, ~2 MB/hour). Only the rate of the constant decoy traffic changes, so privacy is the same in all three. The setting changes only when you change it, never by itself. |
 | Notifications | None. Nothing about messages ever reaches Apple's push service. Messages are fetched only while the app is open. |
 
 ## Status: read before relying on it

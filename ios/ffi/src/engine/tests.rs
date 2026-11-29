@@ -217,3 +217,15 @@ fn contacts_by_number_through_the_directory_and_first_contact_from_strangers() {
     assert!(matches!(carol.engine.add_contact_by_number(a_num.clone(), "A".into()), Err(UndertoneError::NotConnected)));
     assert!(matches!(carol.engine.add_contact_by_number("12".into(), "A".into()), Err(UndertoneError::NotFound)));
 }
+
+#[test]
+fn traffic_mode_can_be_set_locked_or_unlocked() {
+    let p = phone();
+    assert_eq!(p.engine.traffic_mode(), TrafficMode::Normal);
+    p.engine.set_traffic_mode(TrafficMode::Fast);
+    assert_eq!(p.engine.traffic_mode(), TrafficMode::Fast);
+    p.engine.lock();
+    p.engine.set_traffic_mode(TrafficMode::LowData);
+    assert_eq!(p.engine.traffic_mode(), TrafficMode::LowData);
+    assert_eq!(TrafficMode::Fast.profile(), TrafficProfile::FAST);
+}
