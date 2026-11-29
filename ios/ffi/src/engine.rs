@@ -130,6 +130,21 @@ impl TrafficMode {
     }
 }
 
+/// Privacy settings the engine enforces (the app saves them and sets them at start).
+#[derive(Clone, Copy, Debug)]
+struct Prefs {
+    /// Let someone new start a chat with a valid first message.
+    accept_new_contacts: bool,
+    /// Disappearing timer given to every new chat.
+    default_disappear_secs: Option<u32>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self { accept_new_contacts: true, default_disappear_secs: None }
+    }
+}
+
 /// Callbacks into Swift (on a background thread; hop to the main actor there).
 #[uniffi::export(with_foreign)]
 pub trait EventListener: Send + Sync {
@@ -165,6 +180,7 @@ pub struct Engine {
     net: Mutex<Option<Arc<Net>>>,
     listener: Arc<Mutex<Option<Arc<dyn EventListener>>>>,
     mode: Mutex<TrafficMode>,
+    prefs: Arc<Mutex<Prefs>>,
     runtime: tokio::runtime::Runtime,
 }
 
@@ -209,6 +225,7 @@ impl Engine {
             net: Mutex::new(None),
             listener: Arc::new(Mutex::new(None)),
             mode: Mutex::new(TrafficMode::Normal),
+            prefs: Arc::new(Mutex::new(Prefs::default())),
             runtime,
         }))
     }
@@ -385,6 +402,18 @@ impl Engine {
         }
     }
 
+    /// Whether someone new may start a chat with you (default on). Off: first
+    /// messages from people who aren't contacts are dropped without a trace;
+    /// only people you add yourself can reach you.
+    pub fn set_accept_new_contacts(&self, accept: bool) {
+        guard(&self.prefs).accept_new_contacts = accept;
+    }
+
+    /// Disappearing timer for every new chat (`None` = off). Existing chats keep theirs.
+    pub fn set_default_disappearing(&self, seconds: Option<u32>) {
+        guard(&self.prefs).default_disappear_secs = seconds;
+    }
+
     /// The current traffic mode.
     pub fn traffic_mode(&self) -> TrafficMode {
         *guard(&self.mode)
@@ -558,10 +587,11 @@ impl Engine {
             notify_tor(&listener, ready, progress);
         }));
         let state = self.state.clone();
+        let prefs = self.prefs.clone();
         let listener = self.listener.clone();
         self.runtime.spawn(async move {
             while let Some(d) = incoming.recv().await {
-                let Some(got) = ingest(&state, d.envelope.as_slice()) else { continue };
+                let Some(got) = ingest(&state, &prefs, d.envelope.as_slice()) else { continue };
                 if got.new_contact {
                     // We can read them but can't answer until we have their Sealed
                     // Sender key: look it up (own isolated circuit) in the background.
@@ -618,7 +648,8 @@ pub(crate) struct Ingested {
 /// anything that doesn't decrypt, and a known number with different keys are
 /// dropped silently. Someone new is accepted only with a valid first message
 /// (a PQXDH start against our published prekeys), and becomes an unverified contact.
-fn ingest(state: &Mutex<Option<Unlocked>>, envelope: &[u8]) -> Option<Ingested> {
+fn ingest(state: &Mutex<Option<Unlocked>>, prefs: &Mutex<Prefs>, envelope: &[u8]) -> Option<Ingested> {
+    let prefs = *guard(prefs);
     let mut g = guard(state);
     let u = g.as_mut()?;
     let opened = sealed_sender::open(&u.account, envelope).ok()?;
@@ -630,10 +661,10 @@ fn ingest(state: &Mutex<Option<Unlocked>>, envelope: &[u8]) -> Option<Ingested> 
     let (contact, new_contact) = match u.store.contact(sender.account).ok()? {
         Some(c) if c.identity == sender => (c, false),
         Some(_) => return None,
-        None if Session::is_first_message(wire) && sender.account != u.account.number() => {
+        None if prefs.accept_new_contacts && Session::is_first_message(wire) && sender.account != u.account.number() => {
             let digits = sender.account.to_string();
             let tail: String = digits.chars().filter(char::is_ascii_digit).skip(12).collect();
-            (Contact { identity: sender.clone(), name: format!("New contact ·{tail}"), verified: false, disappear_after_secs: None }, true)
+            (Contact { identity: sender.clone(), name: format!("New contact ·{tail}"), verified: false, disappear_after_secs: prefs.default_disappear_secs }, true)
         }
         None => return None,
     };
@@ -785,7 +816,10 @@ impl Engine {
                 identity: id.clone(),
                 name: if clean.trim().is_empty() { "Contact".into() } else { clean },
                 verified: existing.as_ref().is_some_and(|c| c.verified),
-                disappear_after_secs: existing.and_then(|c| c.disappear_after_secs),
+                disappear_after_secs: match existing {
+                    Some(c) => c.disappear_after_secs,
+                    None => guard(&self.prefs).default_disappear_secs,
+                },
             };
             u.store.save_contact(&c)?;
             u.store.save_contact_key(id.account, sealed_key)?;
@@ -841,7 +875,7 @@ impl Engine {
     /// Test hook: deliver an envelope as if fetched from the mailbox.
     #[cfg(test)]
     pub(crate) fn ingest_for_tests(&self, envelope: &[u8]) -> Option<AccountNumber> {
-        ingest(&self.state, envelope).map(|i| i.from)
+        ingest(&self.state, &self.prefs, envelope).map(|i| i.from)
     }
 
     /// Test hook: what a relay holding our published keys would hand out
@@ -866,7 +900,7 @@ impl Engine {
 
     #[cfg(test)]
     pub(crate) fn ingest_full_for_tests(&self, envelope: &[u8]) -> Option<Ingested> {
-        ingest(&self.state, envelope)
+        ingest(&self.state, &self.prefs, envelope)
     }
 
     #[cfg(test)]

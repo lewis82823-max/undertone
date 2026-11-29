@@ -22,7 +22,9 @@ struct UndertoneApp: App {
             .tint(Theme.accent)
             .onAppear { model.start() }
             .onChange(of: scenePhase) { _, phase in model.scenePhaseChanged(phase) }
-            .simultaneousGesture(TapGesture().onEnded { model.touch() })
+            // Not a SwiftUI tap gesture: on iOS 18+ one on the root swallows taps
+            // on list rows (chats wouldn't open). This only watches touches.
+            .background(ActivityObserver { model.touch() })
             .alert("Screenshot taken", isPresented: $capture.screenshotTaken) {
                 Button("OK", role: .cancel) {}
             } message: {

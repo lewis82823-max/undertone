@@ -8,6 +8,7 @@ struct ChatsView: View {
     @State private var showOwner = false
     @State private var showOwnerSetup = false
     @State private var torInfo: String?
+    @State private var showSettings = false
 
     private var shown: [ContactInfo] {
         search.isEmpty ? model.contacts : model.contacts.filter { $0.name.localizedCaseInsensitiveContains(search) }
@@ -28,7 +29,7 @@ struct ChatsView: View {
             .overlay {
                 if model.contacts.isEmpty {
                     ContentUnavailableView("No chats yet", systemImage: "person.2",
-                                           description: Text("Swap invite codes with someone to start."))
+                                           description: Text("Tap New chat and enter someone's account number. Your own number is in Settings."))
                 }
             }
             VStack(spacing: 12) {
@@ -57,6 +58,9 @@ struct ChatsView: View {
                 Button { model.lock() } label: { Image(systemName: "lock") }.accessibilityLabel("Lock now")
             }
             ToolbarItem(placement: .topBarLeading) {
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
+            }
+            ToolbarItem(placement: .topBarLeading) {
                 Menu {
                     Picker("Message speed", selection: Binding(get: { model.trafficMode },
                                                                set: { model.setTrafficMode($0) })) {
@@ -82,6 +86,7 @@ struct ChatsView: View {
             Text(torInfo ?? "")
         }
         .sheet(isPresented: $showOwner) { OwnerView().environmentObject(model) }
+        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(model) }
         .sheet(isPresented: $showOwnerSetup) { OwnerSetupView().environmentObject(model) }
     }
 }
@@ -240,6 +245,10 @@ enum DisappearOption: CaseIterable {
         }
     }
 
+    static func from(_ s: UInt32?) -> DisappearOption {
+        allCases.first { $0.seconds == s } ?? .off
+    }
+
     static func label(_ s: UInt32?) -> String {
         switch s {
         case nil: return "Off"
@@ -258,6 +267,10 @@ struct ConversationView: View {
     let contact: ContactInfo
     @State private var draft = ""
     @State private var showSafety = false
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var confirmDelete = false
+    @Environment(\.dismiss) private var dismissChat
 
     private var current: ContactInfo {
         model.contacts.first { $0.accountNumber == contact.accountNumber } ?? contact
@@ -324,9 +337,28 @@ struct ConversationView: View {
                         .foregroundStyle(current.verified ? Theme.ok : Theme.fg)
                 }
                 .accessibilityLabel("Compare safety number")
+                Menu {
+                    Button { newName = current.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                    Button(role: .destructive) { confirmDelete = true } label: { Label("Delete chat", systemImage: "trash") }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("More")
             }
         }
         .sheet(isPresented: $showSafety) { SafetyNumberView(contact: current).environmentObject(model) }
+        .alert("Rename", isPresented: $renaming) {
+            TextField("Name (only on this phone)", text: $newName).sensitiveInput()
+            Button("Save") { model.rename(current, to: newName); newName = "" }
+            Button("Cancel", role: .cancel) { newName = "" }
+        }
+        .confirmationDialog("Delete this chat?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete chat and messages", role: .destructive) {
+                let c = current
+                dismissChat()
+                model.deleteChat(c)
+            }
+        } message: {
+            Text("Deletes every message and the encryption session with \(current.name). To talk again, add them again.")
+        }
         .onAppear { model.open(contact) }
         .onDisappear { model.close() }
     }

@@ -247,3 +247,27 @@ fn security_report_finds_the_database_encrypted_and_owner_key_is_hex() {
     std::fs::write(p._dir.path().join("undertone.99.db"), b"SQLite format 3\0rest").unwrap();
     assert!(!p.engine.security_report().iter().find(|c| c.title == "Database encrypted").unwrap().passed);
 }
+
+#[test]
+fn privacy_settings_block_strangers_and_set_default_timers() {
+    let (alice, bob) = (phone(), phone());
+    let b_num = bob.engine.account_number().unwrap();
+    // Bob refuses new people: Alice's first message leaves no trace.
+    bob.engine.set_accept_new_contacts(false);
+    alice.engine.add_contact_from_directory_for_tests(&bob.engine.directory_bundle_for_tests(false), "Bob").unwrap();
+    let env = alice.engine.compose(AccountNumber::parse(&b_num).unwrap(), b"hello?").unwrap();
+    assert!(bob.engine.ingest_full_for_tests(&env).is_none());
+    assert!(bob.engine.contacts().unwrap().is_empty(), "no contact created");
+    // Bob opens up, with a default 1-hour timer for new chats.
+    bob.engine.set_accept_new_contacts(true);
+    bob.engine.set_default_disappearing(Some(3600));
+    let carol = phone();
+    carol.engine.add_contact_from_directory_for_tests(&bob.engine.directory_bundle_for_tests(false), "Bob").unwrap();
+    let env = carol.engine.compose(AccountNumber::parse(&b_num).unwrap(), b"hi from carol").unwrap();
+    assert!(bob.engine.ingest_full_for_tests(&env).unwrap().new_contact);
+    assert_eq!(bob.engine.contacts().unwrap()[0].disappear_after_secs, Some(3600));
+    // Contacts Bob adds himself get the default too.
+    let dave = phone();
+    let c = bob.engine.add_contact_from_directory_for_tests(&dave.engine.directory_bundle_for_tests(false), "Dave").unwrap();
+    assert_eq!(c.disappear_after_secs, Some(3600));
+}

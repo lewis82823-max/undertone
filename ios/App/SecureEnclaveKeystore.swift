@@ -87,6 +87,15 @@ final class SecureEnclaveKeystore: SecureEnclaveKeys {
         return shared
     }
 
+    /// Destroys every Secure Enclave key this app created (crypto-erasure).
+    static func deleteAllKeys() {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassKey,
+            kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
+        ]
+        SecItemDelete(q as CFDictionary)
+    }
+
     /// True if a Secure Enclave key of ours exists (for the security check).
     static func hasEnclaveKey() -> Bool {
         let q: [String: Any] = [

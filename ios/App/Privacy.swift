@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import UniformTypeIdentifiers
 
 // MARK: - App switcher / screen capture shield
@@ -128,5 +129,52 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      shouldAllowExtensionPointIdentifier id: UIApplication.ExtensionPointIdentifier) -> Bool {
         id != .keyboard
+    }
+}
+
+// MARK: - Activity (for auto-lock)
+
+/// Notices every touch in the window, for the idle auto-lock, without taking
+/// part in gesture handling: the recognizer fails at once, never cancels or
+/// delays touches, and can't block other gestures.
+struct ActivityObserver: UIViewRepresentable {
+    let onTouch: () -> Void
+
+    func makeUIView(context: Context) -> ObserverView {
+        let v = ObserverView()
+        v.onTouch = onTouch
+        v.isUserInteractionEnabled = false
+        return v
+    }
+
+    func updateUIView(_ v: ObserverView, context: Context) { v.onTouch = onTouch }
+
+    final class ObserverView: UIView {
+        var onTouch: (() -> Void)?
+        private weak var installedOn: UIWindow?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let w = window, installedOn !== w else { return }
+            installedOn = w
+            w.addGestureRecognizer(TouchSpy { [weak self] in self?.onTouch?() })
+        }
+    }
+
+    final class TouchSpy: UIGestureRecognizer {
+        private let action: () -> Void
+        init(_ action: @escaping () -> Void) {
+            self.action = action
+            super.init(target: nil, action: nil)
+            cancelsTouchesInView = false
+            delaysTouchesBegan = false
+            delaysTouchesEnded = false
+        }
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            action()
+            state = .failed
+        }
+        override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
     }
 }

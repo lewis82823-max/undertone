@@ -28,12 +28,22 @@ final class AppModel: ObservableObject {
     @Published private(set) var ownerCheckMessage: String?
     @Published private(set) var checks: [SecurityCheck] = []
     @Published private(set) var botResult: String?
+    /// A short confirmation to show in Settings (e.g. after shredding).
+    @Published var notice: String?
+
+    // Settings, saved on this phone (choices only, never content).
+    @Published private(set) var autoLockMinutes = 5
+    @Published private(set) var defaultDisappear: UInt32?
+    @Published private(set) var acceptNewContacts = true
+    private static let kAutoLock = "autoLockMinutes"
+    private static let kDefaultDisappear = "defaultDisappearSecs"
+    private static let kAcceptNew = "acceptNewContacts"
     @Published private(set) var botTesting = false
     @Published var busy = false
     @Published var errorText: String?
 
-    /// Lock after this long without interaction in the foreground.
-    let idleLock: TimeInterval = 300
+    /// Lock after this long without interaction in the foreground (a setting).
+    var idleLock: TimeInterval { TimeInterval(autoLockMinutes * 60) }
     /// Lock if the app was in the background longer than this.
     let backgroundLock: TimeInterval = 60
 
@@ -56,6 +66,7 @@ final class AppModel: ObservableObject {
             let saved = TrafficMode(storageKey: UserDefaults.standard.string(forKey: Self.trafficModeKey))
             e.setTrafficMode(mode: saved)
             trafficMode = saved
+            applySettings(to: e)
             phase = e.hasAccount() ? .unlock : .create
         } catch {
             phase = .noSecureEnclave
@@ -183,6 +194,86 @@ final class AppModel: ObservableObject {
         case .NotFound?: return "No Undertone account with that number. Check the 16 digits."
         case .UnknownContact?: return "Unknown contact."
         default: return "Something went wrong."
+        }
+    }
+
+    // MARK: Settings
+
+    private func applySettings(to e: Engine) {
+        let d = UserDefaults.standard
+        autoLockMinutes = (d.object(forKey: Self.kAutoLock) as? Int) ?? 5
+        let secs = (d.object(forKey: Self.kDefaultDisappear) as? Int) ?? 0
+        defaultDisappear = secs > 0 ? UInt32(secs) : nil
+        acceptNewContacts = (d.object(forKey: Self.kAcceptNew) as? Bool) ?? true
+        e.setAcceptNewContacts(accept: acceptNewContacts)
+        e.setDefaultDisappearing(seconds: defaultDisappear)
+    }
+
+    func setAutoLock(minutes: Int) {
+        autoLockMinutes = minutes
+        UserDefaults.standard.set(minutes, forKey: Self.kAutoLock)
+    }
+
+    func setDefaultDisappear(_ seconds: UInt32?) {
+        defaultDisappear = seconds
+        UserDefaults.standard.set(Int(seconds ?? 0), forKey: Self.kDefaultDisappear)
+        engine?.setDefaultDisappearing(seconds: seconds)
+    }
+
+    func setAcceptNewContacts(_ accept: Bool) {
+        acceptNewContacts = accept
+        UserDefaults.standard.set(accept, forKey: Self.kAcceptNew)
+        engine?.setAcceptNewContacts(accept: accept)
+    }
+
+    func rename(_ c: ContactInfo, to name: String) {
+        try? engine?.renameContact(accountNumber: c.accountNumber, name: name)
+        reloadContacts()
+    }
+
+    func deleteChat(_ c: ContactInfo) {
+        try? engine?.deleteContact(accountNumber: c.accountNumber)
+        messages[c.accountNumber] = nil
+        unread[c.accountNumber] = nil
+        if openConversation == c.accountNumber { openConversation = nil }
+        reloadContacts()
+    }
+
+    /// Re-encrypts what's left under a brand-new Secure Enclave key and destroys
+    /// the old one, so deleted messages can't be recovered from flash memory.
+    func shred(passphrase: SecureBytes) async {
+        guard let e = engine, !passphrase.isEmpty else { return }
+        await run {
+            defer { passphrase.wipe() }
+            try passphrase.withData { try e.secureCompact(passphrase: $0) }
+        } then: { _ in
+            self.notice = "Deleted data shredded: old copies can't be decrypted any more."
+        }
+    }
+
+    /// Erases this iPhone's account: locks, destroys the Secure Enclave keys
+    /// (crypto-erasure: whatever remains on flash can't be decrypted), deletes
+    /// all files and settings, and starts fresh.
+    func wipeEverything() {
+        engine?.lock()
+        engine = nil
+        SecureEnclaveKeystore.deleteAllKeys()
+        if let dir = try? Self.dataDirectory() { try? FileManager.default.removeItem(at: dir) }
+        if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
+        contacts = []; messages = [:]; unread = [:]; accountNumber = ""
+        isOwner = false; relay = nil; checks = []; botResult = nil; notice = nil
+        tor = .notConfigured
+        trafficMode = .normal
+        openConversation = nil
+        do {
+            let dir = try Self.dataDirectory()
+            let e = try Engine(dataDir: dir.path, keys: SecureEnclaveKeystore())
+            e.setListener(listener: Listener(model: self))
+            engine = e
+            applySettings(to: e)
+            phase = .create
+        } catch {
+            phase = .noSecureEnclave
         }
     }
 

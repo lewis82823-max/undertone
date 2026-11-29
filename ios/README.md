@@ -83,6 +83,8 @@ software stand-in in `ffi/src/enclave.rs` and `ffi/src/engine/tests.rs`).
 | Files | Data lives in Application Support with `FileProtectionType.complete` (unreadable while the device is locked) and is excluded from backups. File sharing is off. |
 | Speed | Chats → speedometer menu: **Fast** (messages in ~3–7 s, ~29 MB/hour while open), **Normal** (~10–30 s, ~7 MB/hour) or **Low data** (~30–90 s, ~2 MB/hour). Only the rate of the constant decoy traffic changes, so privacy is the same in all three. The setting changes only when you change it, never by itself. |
 | Owner | If your relay runs with `--owner <your key>`, a crown button appears in Chats: a live security check of this iPhone (database encryption on disk, no journal files, Secure Enclave key, file protection, backups, passcode, notifications, Tor, cover traffic, verified contacts) plus the relay's totals and an *Erase all waiting messages* control. Totals only: nothing about any particular person. |
+| Settings | ⚙︎ in Chats: your account number (copy, 60 s clipboard), message speed, **Let new people message me** (off: only people you added can reach you; others' first messages are dropped without a trace), a default disappearing timer for new chats, auto-lock after 1 / 5 / 15 / 60 min, **Shred deleted data** (re-encrypt under a new Secure Enclave key, destroy the old one), relay owner setup, and **Erase everything on this iPhone** (destroys the Secure Enclave keys, so nothing left on flash can be decrypted). |
+| Chats | Rename (name stays on this phone) and delete a chat from the ⋯ menu in a conversation. |
 | Notifications | None. Nothing about messages ever reaches Apple's push service. Messages are fetched only while the app is open. |
 
 ## Status: read before relying on it
