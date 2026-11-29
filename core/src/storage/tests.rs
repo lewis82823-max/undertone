@@ -1,0 +1,443 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
+
+use std::path::Path;
+
+use aes::cipher::{BlockDecryptMut, KeyIvInit, block_padding::NoPadding};
+use rand_core::OsRng;
+
+use super::keystore::software::SoftwareKeystore;
+use super::*;
+use crate::prekeys::{MemoryPreKeyStore, PreKeyBundle};
+
+const PASS: &str = "correct horse battery staple";
+const FAST: KdfParams = KdfParams::FAST_TESTS_ONLY;
+
+/* --------------------------- raw page decryptor --------------------------- */
+
+const PAGE: usize = 4096;
+const RESERVE: usize = 80; // SQLCipher 4: 16-byte IV + 64-byte HMAC-SHA-512 per page
+
+/// Decrypts **every** page of an SQLCipher 4 file (live and free pages alike)
+/// with the raw key, independently of SQLite. This is how the tests see what an
+/// attacker who obtained the key would see in the file, including deleted data.
+fn decrypt_every_page(path: &Path, key: &[u8; 32]) -> Vec<u8> {
+    let raw = std::fs::read(path).unwrap();
+    assert_eq!(raw.len() % PAGE, 0, "file is not whole pages");
+    let mut out = Vec::with_capacity(raw.len());
+    for (i, page) in raw.chunks(PAGE).enumerate() {
+        let start = if i == 0 { 16 } else { 0 }; // page 1 starts with the 16-byte salt
+        let iv = &page[PAGE - RESERVE..PAGE - RESERVE + 16];
+        let mut buf = page[start..PAGE - RESERVE].to_vec();
+        cbc::Decryptor::<aes::Aes256>::new(key.into(), iv.into())
+            .decrypt_padded_mut::<NoPadding>(&mut buf)
+            .unwrap();
+        out.extend_from_slice(&buf);
+    }
+    out
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+fn create<'k>(dir: &Path, ks: &'k SoftwareKeystore) -> Store<'k, SoftwareKeystore> {
+    Store::create(&mut OsRng, dir, PASS, ks, FAST).unwrap()
+}
+
+fn someone() -> AccountNumber {
+    Account::generate_offline().number()
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+    }
+}
+
+/* ---------------------- both factors are required ------------------------- */
+
+#[test]
+fn opens_with_passphrase_and_hardware_key_and_keeps_data() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let me = Account::generate_offline();
+    let c = someone();
+    {
+        let s = create(d.path(), &ks);
+        s.save_account(&me).unwrap();
+        s.insert_message(c, true, b"hello", 100, None).unwrap();
+    }
+    let s = Store::open(d.path(), PASS, &ks).unwrap();
+    assert!(s.load_account().unwrap().unwrap().public_identity() == me.public_identity());
+    assert_eq!(s.messages(c).unwrap()[0].body.as_slice(), b"hello");
+}
+
+#[test]
+fn wrong_passphrase_with_the_right_hardware_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    drop(create(d.path(), &ks));
+    for wrong in ["", "Correct horse battery staple", "correct horse battery stapl", "correct horse battery staple "] {
+        assert_eq!(Store::open(d.path(), wrong, &ks).unwrap_err(), Error::Unlock, "{wrong:?}");
+    }
+}
+
+#[test]
+fn right_passphrase_on_another_device_is_refused() {
+    // The attacker copies every file to their own machine and knows the passphrase.
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    drop(create(d.path(), &ks));
+    let stolen = tempfile::tempdir().unwrap();
+    copy_dir(d.path(), stolen.path());
+    let other_device = SoftwareKeystore::new();
+    assert_eq!(Store::open(stolen.path(), PASS, &other_device).unwrap_err(), Error::Unlock);
+}
+
+#[test]
+fn recreating_the_hardware_key_alias_elsewhere_does_not_help() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let alias = create(d.path(), &ks).current_alias_for_tests();
+    let other_device = SoftwareKeystore::new();
+    other_device.create_key(&alias).unwrap(); // same name, different secret key
+    assert_eq!(Store::open(d.path(), PASS, &other_device).unwrap_err(), Error::Unlock);
+}
+
+#[test]
+fn destroying_the_hardware_key_locks_the_store_forever() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let alias = create(d.path(), &ks).current_alias_for_tests();
+    ks.delete_key(&alias).unwrap();
+    assert_eq!(Store::open(d.path(), PASS, &ks).unwrap_err(), Error::Unlock);
+}
+
+#[test]
+fn files_on_disk_reveal_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let c = someone();
+    let s = create(d.path(), &ks);
+    s.insert_message(c, false, b"PLAINTEXT-CANARY-0451", 1, None).unwrap();
+    let db = std::fs::read(s.db_path_for_tests()).unwrap();
+    assert!(!db.starts_with(b"SQLite format 3"), "database header must be encrypted");
+    assert!(!contains(&db, b"PLAINTEXT-CANARY"));
+    assert!(!contains(&db, b"CREATE TABLE"), "even the schema is encrypted");
+    let keyfile = std::fs::read(d.path().join(KEYFILE)).unwrap();
+    assert!(!contains(&keyfile, PASS.as_bytes()));
+    assert!(!contains(&keyfile, &s.db_key_for_tests()));
+    // Sanity check of the decryptor: with the real key the canary is visible.
+    assert!(contains(&decrypt_every_page(&s.db_path_for_tests(), &s.db_key_for_tests()), b"PLAINTEXT-CANARY"));
+}
+
+#[test]
+fn tampered_key_file_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    drop(create(d.path(), &ks));
+    let p = d.path().join(KEYFILE);
+    let good = std::fs::read(&p).unwrap();
+    for i in [5, 30, good.len() - 1] {
+        let mut bad = good.clone();
+        bad[i] ^= 1;
+        std::fs::write(&p, &bad).unwrap();
+        assert!(Store::open(d.path(), PASS, &ks).is_err(), "byte {i}");
+    }
+    std::fs::write(&p, &good).unwrap();
+    Store::open(d.path(), PASS, &ks).unwrap();
+}
+
+#[test]
+fn create_never_overwrites_an_existing_store() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    drop(create(d.path(), &ks));
+    assert_eq!(Store::create(&mut OsRng, d.path(), "another", &ks, FAST).unwrap_err(), Error::AlreadyExists);
+    Store::open(d.path(), PASS, &ks).unwrap();
+}
+
+#[test]
+fn recommended_argon2id_parameters_work() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    drop(Store::create(&mut OsRng, d.path(), PASS, &ks, KdfParams::RECOMMENDED).unwrap());
+    Store::open(d.path(), PASS, &ks).unwrap();
+    assert_eq!(Store::open(d.path(), "nope", &ks).unwrap_err(), Error::Unlock);
+}
+
+/* ------------------------- nothing lingers on disk ------------------------ */
+
+#[test]
+fn deleted_messages_leave_no_trace_in_any_page() {
+    for secure in [false, true] {
+        let d = tempfile::tempdir().unwrap();
+        let ks = SoftwareKeystore::new();
+        let s = create(d.path(), &ks);
+        s.set_secure_delete_for_tests(secure);
+        let c = someone();
+        for i in 0..40 {
+            s.insert_message(c, true, format!("keep-{i:03}-{}", "k".repeat(200)).as_bytes(), i, None).unwrap();
+        }
+        let big = "BIG-SECRET-7f3a".repeat(400); // spills onto overflow pages
+        let id_big = s.insert_message(c, false, big.as_bytes(), 50, None).unwrap();
+        let id_small = s.insert_message(c, false, b"SMALL-SECRET-91c2", 51, None).unwrap();
+        assert!(s.delete_message(id_big).unwrap() && s.delete_message(id_small).unwrap());
+
+        let pages = decrypt_every_page(&s.db_path_for_tests(), &s.db_key_for_tests());
+        assert!(contains(&pages, b"keep-007"), "decryptor must see live data");
+        let lingers = contains(&pages, b"BIG-SECRET-7f3a") || contains(&pages, b"SMALL-SECRET-91c2");
+        if secure {
+            assert!(!lingers, "deleted message bytes found in a free page");
+        } else {
+            assert!(lingers, "control: without secure_delete the test must detect leftovers");
+        }
+    }
+}
+
+#[test]
+fn deleting_a_conversation_and_purging_expired_messages_also_zeroes_them() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let s = create(d.path(), &ks);
+    let (a, b) = (someone(), someone());
+    s.insert_message(a, true, b"CONVO-A-SECRET", 1, None).unwrap();
+    s.insert_message(b, true, b"EXPIRED-SECRET", 1, Some(10)).unwrap();
+    s.insert_message(b, true, b"NOT-YET-DUE", 1, Some(1_000)).unwrap();
+    s.insert_message(b, true, b"FOREVER", 1, None).unwrap();
+    assert_eq!(s.delete_conversation(a).unwrap(), 1);
+    assert_eq!(s.purge_expired(10).unwrap(), 1);
+    let left: Vec<_> = s.messages(b).unwrap().into_iter().map(|m| m.body.to_vec()).collect();
+    assert_eq!(left, vec![b"NOT-YET-DUE".to_vec(), b"FOREVER".to_vec()]);
+    let pages = decrypt_every_page(&s.db_path_for_tests(), &s.db_key_for_tests());
+    assert!(!contains(&pages, b"CONVO-A-SECRET") && !contains(&pages, b"EXPIRED-SECRET"));
+    assert!(contains(&pages, b"NOT-YET-DUE"));
+}
+
+/// Sets up Alice ↔ Bob and returns Bob's session after the first message.
+fn bob_session() -> (Account, Session, Session) {
+    let alice = Account::generate_offline();
+    let bob = Account::generate_offline();
+    let mut keys = MemoryPreKeyStore::new();
+    let spk = SignedPreKey::generate(&mut OsRng, &bob, 1);
+    let kem = KemPreKey::generate(&mut OsRng, &bob, 2, true);
+    let bundle = PreKeyBundle { identity: bob.public_identity(), signed_prekey: spk.public(), kem_prekey: kem.public(), one_time_prekey: None };
+    keys.add_signed_prekey(spk);
+    keys.add_kem_prekey(kem);
+    let mut sa = Session::initiate(&mut OsRng, &alice, &bob.public_identity(), &bundle).unwrap();
+    let w = sa.encrypt(b"hi").unwrap();
+    let (sb, _) = Session::accept(&mut OsRng, &bob, &mut keys, &alice.public_identity(), &w).unwrap();
+    (alice, sa, sb)
+}
+
+#[test]
+fn old_ratchet_keys_are_overwritten_when_a_session_is_saved() {
+    for secure in [false, true] {
+        let d = tempfile::tempdir().unwrap();
+        let ks = SoftwareKeystore::new();
+        let s = create(d.path(), &ks);
+        s.set_secure_delete_for_tests(secure);
+        let (alice, mut sa, mut sb) = bob_session();
+        s.save_session(&sb).unwrap();
+        let old_secrets = sb.secrets_for_tests();
+        // Other chats saved afterwards, as on a real device: the old row now sits
+        // between other rows, so its freed space can't simply be reused.
+        for _ in 0..3 {
+            let (_, other, _) = bob_session();
+            s.save_session(&other).unwrap();
+        }
+        let before = decrypt_every_page(&s.db_path_for_tests(), &s.db_key_for_tests());
+        assert!(old_secrets.iter().all(|k| contains(&before, k)), "decryptor must find the saved keys");
+        // Two round trips: new ratchet keys, root keys and chain keys on both sides.
+        // One message from Alice is held back each time, so Bob stores skipped
+        // keys and his state changes size, as in real use. SQLite then has to
+        // move the row instead of overwriting it in place.
+        let bob_id = sa.peer().clone();
+        for _ in 0..2 {
+            let r = sb.encrypt(b"reply").unwrap();
+            sa.decrypt(&mut OsRng, &bob_id, &r).unwrap();
+            let _held_back = sa.encrypt(b"late").unwrap();
+            let m = sa.encrypt(b"msg").unwrap();
+            sb.decrypt(&mut OsRng, &alice.public_identity(), &m).unwrap();
+        }
+        s.save_session(&sb).unwrap();
+        let new_secrets = sb.secrets_for_tests();
+        assert!(old_secrets.iter().all(|k| !new_secrets.contains(k)), "keys must have changed");
+
+        let pages = decrypt_every_page(&s.db_path_for_tests(), &s.db_key_for_tests());
+        assert!(new_secrets.iter().any(|k| contains(&pages, k)), "decryptor must see the live session");
+        let lingering = old_secrets.iter().filter(|k| contains(&pages, k.as_slice())).count();
+        if secure {
+            assert_eq!(lingering, 0, "old ratchet key material found in the database file");
+        } else {
+            assert!(lingering > 0, "control: without secure_delete the old state is detectable");
+        }
+        // And the restored session still works.
+        let mut back = s.load_session(alice.number()).unwrap().unwrap();
+        let m = sa.encrypt(b"after restore").unwrap();
+        assert_eq!(back.decrypt(&mut OsRng, &alice.public_identity(), &m).unwrap().as_slice(), b"after restore");
+    }
+}
+
+#[test]
+fn no_journal_or_temp_files_are_left_behind() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let s = create(d.path(), &ks);
+    let c = someone();
+    for i in 0..20 {
+        let id = s.insert_message(c, true, b"x", i, None).unwrap();
+        s.delete_message(id).unwrap();
+    }
+    let mut names: Vec<String> = std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, vec!["undertone.1.db".to_string(), KEYFILE.to_string()]);
+}
+
+/* ------------------------- crypto-erasing compaction ---------------------- */
+
+#[test]
+fn secure_compact_makes_every_old_copy_undecryptable() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let mut s = create(d.path(), &ks);
+    let c = someone();
+    s.insert_message(c, true, b"kept", 1, None).unwrap();
+    let doomed = s.insert_message(c, true, b"ERASE-ME", 2, None).unwrap();
+    let old_alias = s.current_alias_for_tests();
+    // Simulate what flash wear-levelling or a backup might keep: a full old copy.
+    let remnant = tempfile::tempdir().unwrap();
+    copy_dir(d.path(), remnant.path());
+
+    s.delete_message(doomed).unwrap();
+    s.secure_compact(&mut OsRng).unwrap();
+
+    assert_eq!(s.messages(c).unwrap().len(), 1);
+    assert!(!ks.has_key(&old_alias), "old hardware key must be destroyed");
+    assert_eq!(ks.key_count(), 1);
+    assert!(!d.path().join("undertone.1.db").exists());
+    assert!(d.path().join("undertone.2.db").exists());
+    // The old copy, with the right passphrase on the right device, is now useless.
+    assert_eq!(Store::open(remnant.path(), PASS, &ks).unwrap_err(), Error::Unlock);
+    // The new file holds no trace of the deleted message.
+    let pages = decrypt_every_page(&s.db_path_for_tests(), &s.db_key_for_tests());
+    assert!(!contains(&pages, b"ERASE-ME") && contains(&pages, b"kept"));
+    drop(s);
+    let s = Store::open(d.path(), PASS, &ks).unwrap();
+    assert_eq!(s.messages(c).unwrap()[0].body.as_slice(), b"kept");
+}
+
+#[test]
+fn change_passphrase_rotates_everything() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let mut s = create(d.path(), &ks);
+    let c = someone();
+    s.insert_message(c, true, b"m", 1, None).unwrap();
+    s.change_passphrase(&mut OsRng, "a new passphrase", FAST).unwrap();
+    drop(s);
+    assert_eq!(Store::open(d.path(), PASS, &ks).unwrap_err(), Error::Unlock);
+    let s = Store::open(d.path(), "a new passphrase", &ks).unwrap();
+    assert_eq!(s.messages(c).unwrap().len(), 1);
+    assert_eq!(ks.key_count(), 1);
+}
+
+#[test]
+fn a_crash_at_any_point_of_rotation_never_loses_data_or_locks_out() {
+    for point in [CrashAfter::PendingWritten, CrashAfter::Exported, CrashAfter::Switched] {
+        let d = tempfile::tempdir().unwrap();
+        let ks = SoftwareKeystore::new();
+        let c = someone();
+        let old_alias;
+        {
+            let mut s = create(d.path(), &ks);
+            s.insert_message(c, true, b"survives", 1, None).unwrap();
+            old_alias = s.current_alias_for_tests();
+            s.fail_rotation_at(point);
+            assert!(s.secure_compact(&mut OsRng).is_err(), "{point:?}");
+        } // "crash": the process dies here
+        let s = Store::open(d.path(), PASS, &ks).unwrap();
+        assert_eq!(s.messages(c).unwrap()[0].body.as_slice(), b"survives", "{point:?}");
+        assert_eq!(ks.key_count(), 1, "{point:?}: exactly one hardware key must remain");
+        let committed = point == CrashAfter::Switched;
+        assert_eq!(ks.has_key(&old_alias), !committed, "{point:?}");
+        let dbs: Vec<_> = std::fs::read_dir(d.path())
+            .unwrap()
+            .filter_map(|e| e.unwrap().file_name().into_string().ok())
+            .filter(|n| n.ends_with(".db"))
+            .collect();
+        assert_eq!(dbs, vec![if committed { "undertone.2.db".to_string() } else { "undertone.1.db".to_string() }], "{point:?}");
+        drop(s);
+        // And a later rotation works normally.
+        let mut s = Store::open(d.path(), PASS, &ks).unwrap();
+        s.secure_compact(&mut OsRng).unwrap();
+        assert_eq!(s.messages(c).unwrap().len(), 1);
+    }
+}
+
+/* ------------------------------ data model -------------------------------- */
+
+#[test]
+fn contacts_round_trip_and_delete_cascades() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let mut s = create(d.path(), &ks);
+    let (_alice, sa, _sb) = bob_session();
+    let peer = sa.peer().clone();
+    let c = Contact { identity: peer.clone(), name: "Bob".into(), verified: true, disappear_after_secs: Some(3600) };
+    s.save_contact(&c).unwrap();
+    s.save_session(&sa).unwrap();
+    s.insert_message(peer.account, true, b"x", 1, None).unwrap();
+    assert_eq!(s.contact(peer.account).unwrap().unwrap(), c);
+    s.delete_contact(peer.account).unwrap();
+    assert!(s.contact(peer.account).unwrap().is_none());
+    assert!(s.load_session(peer.account).unwrap().is_none());
+    assert!(s.messages(peer.account).unwrap().is_empty());
+}
+
+#[test]
+fn first_message_is_accepted_atomically_from_the_database() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let mut s = create(d.path(), &ks);
+    let bob = Account::generate_offline();
+    let alice = Account::generate_offline();
+    let mallory = Account::generate_offline();
+    s.save_account(&bob).unwrap();
+    let spk = SignedPreKey::generate(&mut OsRng, &bob, 1);
+    let kem = KemPreKey::generate(&mut OsRng, &bob, 2, false);
+    let opk = OneTimePreKey::generate(&mut OsRng, 3);
+    s.add_signed_prekey(&spk).unwrap();
+    s.add_kem_prekey(&kem).unwrap();
+    s.add_kem_prekey(&KemPreKey::generate(&mut OsRng, &bob, 99, true)).unwrap();
+    s.add_one_time_prekey(&opk).unwrap();
+    let bundle = PreKeyBundle {
+        identity: bob.public_identity(),
+        signed_prekey: spk.public(),
+        kem_prekey: kem.public(),
+        one_time_prekey: Some(opk.public()),
+    };
+    let mut sa = Session::initiate(&mut OsRng, &alice, &bob.public_identity(), &bundle).unwrap();
+    let w = sa.encrypt(b"first").unwrap();
+
+    // Wrong sender: nothing is consumed.
+    assert!(s.receive_first_message(&mut OsRng, &bob, &mallory.public_identity(), &w).is_err());
+    assert!(s.one_time_prekey(3).unwrap().is_some() && s.kem_prekey(2).unwrap().is_some());
+
+    let (_session, pt) = s.receive_first_message(&mut OsRng, &bob, &alice.public_identity(), &w).unwrap();
+    assert_eq!(pt.as_slice(), b"first");
+    assert!(s.one_time_prekey(3).unwrap().is_none(), "one-time X25519 prekey consumed");
+    assert!(s.kem_prekey(2).unwrap().is_none(), "one-time KEM prekey consumed");
+    assert!(s.kem_prekey(99).unwrap().is_some(), "last-resort KEM prekey kept");
+    assert!(s.load_session(alice.number()).unwrap().is_some(), "session saved in the same transaction");
+    assert_eq!(s.receive_first_message(&mut OsRng, &bob, &alice.public_identity(), &w).unwrap_err(), Error::Replay);
+
+    // Survives a restart.
+    drop(s);
+    let s = Store::open(d.path(), PASS, &ks).unwrap();
+    let mut sb = s.load_session(alice.number()).unwrap().unwrap();
+    let m = sa.encrypt(b"second").unwrap();
+    assert_eq!(sb.decrypt(&mut OsRng, &alice.public_identity(), &m).unwrap().as_slice(), b"second");
+}

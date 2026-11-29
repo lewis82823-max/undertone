@@ -42,4 +42,18 @@ pub enum Error {
     /// A session's message counter is exhausted; start a new session.
     #[error("session exhausted; start a new session")]
     SessionExhausted,
+    /// The encrypted store could not be unlocked. Deliberately does not say whether
+    /// the passphrase or the hardware key was wrong.
+    #[error("could not unlock: wrong passphrase, or this is not the device it was created on")]
+    Unlock,
+    /// The hardware keystore refused or failed an operation.
+    #[error("hardware keystore error")]
+    Keystore,
+    /// A database or file operation failed. No details are kept, so nothing about
+    /// the data can leak through error messages or logs.
+    #[error("storage error")]
+    Storage,
+    /// A store already exists at that location.
+    #[error("a store already exists here")]
+    AlreadyExists,
 }

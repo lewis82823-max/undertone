@@ -88,6 +88,22 @@ impl SignedPreKey {
     pub(crate) fn secret(&self) -> &StaticSecret {
         &self.secret
     }
+    /// `id ‖ secret ‖ signature` (100 bytes), wiped on drop.
+    pub(crate) fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        let mut out = Zeroizing::new(Vec::with_capacity(100));
+        out.extend_from_slice(&self.id.to_be_bytes());
+        out.extend_from_slice(self.secret.as_bytes());
+        out.extend_from_slice(&self.signature.to_bytes());
+        out
+    }
+    pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        let id = r.u32()?;
+        let secret = StaticSecret::from(*Zeroizing::new(r.array::<32>()?));
+        let signature = Signature::from_bytes(&r.array::<64>()?);
+        r.finish()?;
+        Ok(Self { id, secret, signature })
+    }
 }
 
 /// An unsigned one-time X25519 prekey with its secret.
@@ -112,6 +128,20 @@ impl OneTimePreKey {
     }
     pub(crate) fn secret(&self) -> &StaticSecret {
         &self.secret
+    }
+    /// `id ‖ secret` (36 bytes), wiped on drop.
+    pub(crate) fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        let mut out = Zeroizing::new(Vec::with_capacity(36));
+        out.extend_from_slice(&self.id.to_be_bytes());
+        out.extend_from_slice(self.secret.as_bytes());
+        out
+    }
+    pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        let id = r.u32()?;
+        let secret = StaticSecret::from(*Zeroizing::new(r.array::<32>()?));
+        r.finish()?;
+        Ok(Self { id, secret })
     }
 }
 
@@ -161,6 +191,28 @@ impl KemPreKey {
     }
     pub(crate) fn pair(&self) -> &mlkem1024::KeyPair {
         &self.pair
+    }
+    /// `id ‖ last_resort ‖ seed ‖ signature` (133 bytes), wiped on drop.
+    pub(crate) fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        let mut out = Zeroizing::new(Vec::with_capacity(133));
+        out.extend_from_slice(&self.id.to_be_bytes());
+        out.push(u8::from(self.last_resort));
+        out.extend_from_slice(self.pair.seed());
+        out.extend_from_slice(&self.signature.to_bytes());
+        out
+    }
+    pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        let id = r.u32()?;
+        let last_resort = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Error::Malformed),
+        };
+        let pair = mlkem1024::KeyPair::from_seed(Zeroizing::new(r.array::<64>()?));
+        let signature = Signature::from_bytes(&r.array::<64>()?);
+        r.finish()?;
+        Ok(Self { id, last_resort, pair, signature })
     }
 }
 
@@ -320,26 +372,32 @@ impl PreKeyBundle {
 
 /* ------------------------------ key store ------------------------------- */
 
-/// Where a user's private prekeys live. The SQLCipher store (next module)
-/// implements this; [`MemoryPreKeyStore`] is a complete in-memory version.
+/// Where a user's private prekeys live. Implemented by the encrypted
+/// [`crate::storage::Store`] and by [`MemoryPreKeyStore`].
 ///
-/// `accept` reads keys first and only removes or records anything after the first
-/// message has decrypted, so a forged first message can't burn one-time keys.
+/// `Session::accept` only reads until the first message has decrypted, then calls
+/// [`PreKeyStore::commit_first_message`] once. Implementations must make that
+/// call atomic, so a forged first message can't burn keys and a crash can't
+/// leave keys half-consumed.
 pub trait PreKeyStore {
     /// Signed prekey by id.
-    fn signed_prekey(&self, id: u32) -> Option<SignedPreKey>;
+    fn signed_prekey(&self, id: u32) -> Result<Option<SignedPreKey>, Error>;
     /// KEM prekey (one-time or last-resort) by id.
-    fn kem_prekey(&self, id: u32) -> Option<KemPreKey>;
+    fn kem_prekey(&self, id: u32) -> Result<Option<KemPreKey>, Error>;
     /// One-time X25519 prekey by id.
-    fn one_time_prekey(&self, id: u32) -> Option<OneTimePreKey>;
-    /// Deletes a one-time X25519 prekey after use.
-    fn remove_one_time_prekey(&mut self, id: u32);
-    /// Deletes a one-time KEM prekey after use. Never called for last-resort keys.
-    fn remove_kem_prekey(&mut self, id: u32);
+    fn one_time_prekey(&self, id: u32) -> Result<Option<OneTimePreKey>, Error>;
     /// True if this initial message (identified by a hash) was already accepted.
-    fn has_seen_initial_message(&self, spk_id: u32, fingerprint: &[u8; 32]) -> bool;
-    /// Remembers an accepted initial message, for as long as `spk_id` exists.
-    fn record_initial_message(&mut self, spk_id: u32, fingerprint: [u8; 32]);
+    fn has_seen_initial_message(&self, spk_id: u32, fingerprint: &[u8; 32]) -> Result<bool, Error>;
+    /// Atomically: delete the used one-time X25519 prekey and one-time KEM prekey
+    /// (if any; never a last-resort key) and remember the fingerprint for as long
+    /// as `spk_id` exists.
+    fn commit_first_message(
+        &mut self,
+        spk_id: u32,
+        fingerprint: [u8; 32],
+        one_time_prekey: Option<u32>,
+        one_time_kem_prekey: Option<u32>,
+    ) -> Result<(), Error>;
 }
 
 /// In-memory prekey store, with a bounded replay cache.
@@ -385,27 +443,33 @@ impl MemoryPreKeyStore {
 }
 
 impl PreKeyStore for MemoryPreKeyStore {
-    fn signed_prekey(&self, id: u32) -> Option<SignedPreKey> {
-        self.signed.get(&id).cloned()
+    fn signed_prekey(&self, id: u32) -> Result<Option<SignedPreKey>, Error> {
+        Ok(self.signed.get(&id).cloned())
     }
-    fn kem_prekey(&self, id: u32) -> Option<KemPreKey> {
-        self.kem.get(&id).cloned()
+    fn kem_prekey(&self, id: u32) -> Result<Option<KemPreKey>, Error> {
+        Ok(self.kem.get(&id).cloned())
     }
-    fn one_time_prekey(&self, id: u32) -> Option<OneTimePreKey> {
-        self.one_time.get(&id).cloned()
+    fn one_time_prekey(&self, id: u32) -> Result<Option<OneTimePreKey>, Error> {
+        Ok(self.one_time.get(&id).cloned())
     }
-    fn remove_one_time_prekey(&mut self, id: u32) {
-        self.one_time.remove(&id);
+    fn has_seen_initial_message(&self, spk_id: u32, fingerprint: &[u8; 32]) -> Result<bool, Error> {
+        Ok(self.seen.contains(&(spk_id, *fingerprint)))
     }
-    fn remove_kem_prekey(&mut self, id: u32) {
-        if self.kem.get(&id).is_some_and(|k| !k.last_resort) {
-            self.kem.remove(&id);
+    fn commit_first_message(
+        &mut self,
+        spk_id: u32,
+        fingerprint: [u8; 32],
+        one_time_prekey: Option<u32>,
+        one_time_kem_prekey: Option<u32>,
+    ) -> Result<(), Error> {
+        if let Some(id) = one_time_prekey {
+            self.one_time.remove(&id);
         }
-    }
-    fn has_seen_initial_message(&self, spk_id: u32, fingerprint: &[u8; 32]) -> bool {
-        self.seen.contains(&(spk_id, *fingerprint))
-    }
-    fn record_initial_message(&mut self, spk_id: u32, fingerprint: [u8; 32]) {
+        if let Some(id) = one_time_kem_prekey {
+            if self.kem.get(&id).is_some_and(|k| !k.last_resort) {
+                self.kem.remove(&id);
+            }
+        }
         if self.seen.insert((spk_id, fingerprint)) {
             self.seen_order.push_back((spk_id, fingerprint));
             while self.seen_order.len() > REPLAY_CACHE_LIMIT {
@@ -414,6 +478,7 @@ impl PreKeyStore for MemoryPreKeyStore {
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -488,12 +553,11 @@ mod tests {
         let mut s = MemoryPreKeyStore::new();
         s.add_kem_prekey(KemPreKey::generate(&mut OsRng, &bob, 1, true));
         s.add_kem_prekey(KemPreKey::generate(&mut OsRng, &bob, 2, false));
-        s.remove_kem_prekey(1);
-        s.remove_kem_prekey(2);
-        assert!(s.kem_prekey(1).is_some() && s.kem_prekey(2).is_none());
-        s.record_initial_message(5, [1; 32]);
-        assert!(s.has_seen_initial_message(5, &[1; 32]));
+        s.commit_first_message(5, [1; 32], None, Some(1)).unwrap();
+        s.commit_first_message(5, [2; 32], None, Some(2)).unwrap();
+        assert!(s.kem_prekey(1).unwrap().is_some() && s.kem_prekey(2).unwrap().is_none());
+        assert!(s.has_seen_initial_message(5, &[1; 32]).unwrap());
         s.remove_signed_prekey(5);
-        assert!(!s.has_seen_initial_message(5, &[1; 32]));
+        assert!(!s.has_seen_initial_message(5, &[1; 32]).unwrap());
     }
 }

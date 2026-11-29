@@ -1,0 +1,852 @@
+//! Encrypted local storage: SQLCipher, keyed by Argon2id *and* a hardware key.
+//!
+//! ```text
+//! pass_key      = Argon2id(NFKC(passphrase), salt, 64 MiB / t=3 / p=4)
+//! device_secret = 32 random bytes, stored only wrapped by the hardware keystore
+//! db_key        = HKDF-SHA-256(pass_key ‖ device_secret, info = generation ‖ alias)
+//! database      = SQLCipher 4 (AES-256-CBC + HMAC-SHA-512 per page), raw db_key
+//! ```
+//! Opening needs **both** factors. With only the files, an attacker can't test
+//! passphrase guesses offline, because every guess also needs this device's
+//! hardware. With the device but not the passphrase, they face Argon2id plus the
+//! hardware's own rate limits. Every failure is the same [`Error::Unlock`].
+//!
+//! ## Nothing lingers after deletion
+//! 1. `secure_delete = ON`: SQLite overwrites deleted rows, freed pages and old
+//!    overflow chains with zeros before writing them. That covers deleted messages,
+//!    and the old ratchet state each time a session is saved (an `UPDATE` frees
+//!    the old value). Tests decrypt every page of the file to prove it.
+//! 2. `journal_mode = DELETE` (not WAL, which keeps old pages in the main file until
+//!    a checkpoint), `temp_store = MEMORY` (no temp files), `cipher_memory_security`
+//!    (SQLCipher wipes memory it frees).
+//! 3. **Crypto-erasure** with [`Store::secure_compact`]. Flash storage and
+//!    copy-on-write filesystems (APFS, F2FS, Btrfs) can keep old copies of blocks
+//!    that no software overwrite reaches. Those copies are encrypted, so compaction
+//!    copies the live data into a fresh file under a brand-new key and then
+//!    **destroys the old hardware key**. Every old copy, wherever the flash
+//!    controller left it, becomes undecryptable. Run it after deletions and
+//!    periodically.
+//!
+//! No logging: SQLCipher's own logger is switched off, and errors carry no detail.
+
+mod keyfile;
+pub mod keystore;
+
+use std::fmt::Write as _;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use argon2::{Algorithm, Argon2, Params, Version};
+use hkdf::Hkdf;
+use rand_core::CryptoRngCore;
+use rusqlite::{Connection, OptionalExtension, params};
+use sha2::Sha256;
+use unicode_normalization::UnicodeNormalization;
+use zeroize::Zeroizing;
+
+pub use keyfile::KdfParams;
+use keyfile::{KeyEntry, KeyFile, sync_dir, write_atomic};
+pub use keystore::HardwareKeystore;
+
+use crate::account::{Account, AccountNumber, PublicIdentity};
+use crate::prekeys::{KemPreKey, OneTimePreKey, PreKeyStore, SignedPreKey};
+use crate::session::Session;
+use crate::Error;
+
+const KEYFILE: &str = "undertone.keys";
+const SCHEMA_VERSION: i64 = 1;
+const HKDF_SALT: &[u8] = b"undertone/v1/storage/db-key";
+
+fn db_name(generation: u64) -> String {
+    format!("undertone.{generation}.db")
+}
+
+fn st<T>(r: rusqlite::Result<T>) -> Result<T, Error> {
+    r.map_err(|_| Error::Storage)
+}
+
+fn i64_of(v: u64) -> Result<i64, Error> {
+    i64::try_from(v).map_err(|_| Error::Malformed)
+}
+
+/// A contact in the address book.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Contact {
+    /// Their identity (account number + keys).
+    pub identity: PublicIdentity,
+    /// A name only this device knows.
+    pub name: String,
+    /// Whether the safety number was compared.
+    pub verified: bool,
+    /// Disappearing-message timer for this chat, in seconds (`None` = off).
+    pub disappear_after_secs: Option<u32>,
+}
+
+/// A stored message.
+pub struct StoredMessage {
+    /// Row id.
+    pub id: i64,
+    /// The contact's account number.
+    pub contact: AccountNumber,
+    /// True if we sent it.
+    pub outgoing: bool,
+    /// Message body. Wiped from memory on drop.
+    pub body: Zeroizing<Vec<u8>>,
+    /// Unix time (seconds) it was sent or received.
+    pub at: u64,
+    /// Unix time (seconds) after which it must be deleted, if disappearing.
+    pub expires_at: Option<u64>,
+}
+
+impl core::fmt::Debug for StoredMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("StoredMessage(<redacted>)")
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CrashAfter {
+    PendingWritten,
+    Exported,
+    Switched,
+}
+
+/// The unlocked encrypted store.
+pub struct Store<'k, K: HardwareKeystore + ?Sized> {
+    dir: PathBuf,
+    conn: Connection,
+    keyfile: KeyFile,
+    /// Argon2id output, kept so compaction doesn't have to ask for the passphrase.
+    pass_key: Zeroizing<[u8; 32]>,
+    keystore: &'k K,
+    #[cfg(test)]
+    db_key: Zeroizing<[u8; 32]>,
+    #[cfg(test)]
+    fail_at: Option<CrashAfter>,
+}
+
+impl<K: HardwareKeystore + ?Sized> core::fmt::Debug for Store<'_, K> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Store(<unlocked>)")
+    }
+}
+
+/* ------------------------------ key material ------------------------------ */
+
+fn new_alias<R: CryptoRngCore + ?Sized>(rng: &mut R) -> String {
+    let mut b = [0u8; 12];
+    rng.fill_bytes(&mut b);
+    let mut s = String::from("undertone-db-");
+    for x in b {
+        let _ = write!(s, "{x:02x}");
+    }
+    s
+}
+
+fn derive_pass_key(passphrase: &str, salt: &[u8; 16], kdf: KdfParams) -> Result<Zeroizing<[u8; 32]>, Error> {
+    kdf.check()?;
+    // NFKC so the same passphrase typed on different keyboards gives the same key.
+    let normalized = Zeroizing::new(passphrase.nfkc().collect::<String>());
+    let params = Params::new(kdf.m_kib, kdf.t, kdf.p, Some(32)).map_err(|_| Error::Malformed)?;
+    let mut out = Zeroizing::new([0u8; 32]);
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(normalized.as_bytes(), salt, out.as_mut_slice())
+        .map_err(|_| Error::Malformed)?;
+    Ok(out)
+}
+
+fn derive_db_key(pass_key: &[u8; 32], device_secret: &[u8; 32], entry: &KeyEntry) -> Result<Zeroizing<[u8; 32]>, Error> {
+    let mut ikm = Zeroizing::new([0u8; 64]);
+    let (a, b) = ikm.split_at_mut(32);
+    a.copy_from_slice(pass_key);
+    b.copy_from_slice(device_secret);
+    let mut info = Vec::with_capacity(16 + entry.alias.len());
+    info.extend_from_slice(b"sqlcipher-v4/");
+    info.extend_from_slice(&entry.generation.to_be_bytes());
+    info.extend_from_slice(entry.alias.as_bytes());
+    let mut key = Zeroizing::new([0u8; 32]);
+    Hkdf::<Sha256>::new(Some(HKDF_SALT), ikm.as_slice())
+        .expand(&info, key.as_mut_slice())
+        .map_err(|_| Error::Malformed)?;
+    Ok(key)
+}
+
+/// SQLCipher raw-key literal `x'…'`, wiped on drop.
+fn raw_key_literal(key: &[u8; 32]) -> Zeroizing<String> {
+    let mut s = Zeroizing::new(String::with_capacity(67));
+    s.push_str("x'");
+    for b in key {
+        let _ = write!(s, "{b:02X}");
+    }
+    s.push('\'');
+    s
+}
+
+/* ------------------------------- connections ------------------------------ */
+
+fn apply_pragmas(conn: &Connection, schema: &str) -> Result<(), Error> {
+    st(conn.execute_batch(&format!(
+        "PRAGMA {schema}.secure_delete = ON;
+         PRAGMA {schema}.journal_mode = DELETE;"
+    )))?;
+    let on: i64 = st(conn.query_row(&format!("PRAGMA {schema}.secure_delete"), [], |r| r.get(0)))?;
+    let mode: String = st(conn.query_row(&format!("PRAGMA {schema}.journal_mode"), [], |r| r.get(0)))?;
+    if on != 1 || !mode.eq_ignore_ascii_case("delete") {
+        return Err(Error::Storage);
+    }
+    Ok(())
+}
+
+/// Opens (or creates) an SQLCipher database with a raw key and hardens it.
+/// Wrong key → [`Error::Unlock`].
+fn open_connection(path: &Path, key: &[u8; 32]) -> Result<Connection, Error> {
+    let conn = st(Connection::open(path))?;
+    // Before anything else: SQLCipher must not log, and must wipe freed memory.
+    st(conn.execute_batch("PRAGMA cipher_log_level = NONE; PRAGMA cipher_memory_security = ON;"))?;
+    let lit = raw_key_literal(key);
+    let mut sql = Zeroizing::new(String::with_capacity(80));
+    sql.push_str("PRAGMA key = \"");
+    sql.push_str(&lit);
+    sql.push_str("\";");
+    st(conn.execute_batch(&sql))?;
+    // Refuse to run on plain SQLite, which would silently ignore the key and write
+    // everything in the clear.
+    let version: Option<String> = st(conn.query_row("PRAGMA cipher_version", [], |r| r.get(0)).optional())?;
+    if version.is_none_or(|v| v.is_empty()) {
+        return Err(Error::Storage);
+    }
+    // The first real read checks the key (SQLCipher verifies page 1's HMAC).
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
+        .map_err(|_| Error::Unlock)?;
+    st(conn.execute_batch(
+        "PRAGMA temp_store = MEMORY;
+         PRAGMA foreign_keys = ON;
+         PRAGMA trusted_schema = OFF;",
+    ))?;
+    apply_pragmas(&conn, "main")?;
+    Ok(conn)
+}
+
+fn init_schema(conn: &Connection) -> Result<(), Error> {
+    st(conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v BLOB NOT NULL);
+         CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), secret BLOB NOT NULL);
+         CREATE TABLE IF NOT EXISTS contacts (
+             account INTEGER PRIMARY KEY,
+             identity BLOB NOT NULL,
+             name TEXT NOT NULL DEFAULT '',
+             verified INTEGER NOT NULL DEFAULT 0,
+             disappear_secs INTEGER);
+         CREATE TABLE IF NOT EXISTS sessions (account INTEGER PRIMARY KEY, state BLOB NOT NULL);
+         CREATE TABLE IF NOT EXISTS signed_prekeys (id INTEGER PRIMARY KEY, data BLOB NOT NULL);
+         CREATE TABLE IF NOT EXISTS kem_prekeys (id INTEGER PRIMARY KEY, last_resort INTEGER NOT NULL, data BLOB NOT NULL);
+         CREATE TABLE IF NOT EXISTS one_time_prekeys (id INTEGER PRIMARY KEY, data BLOB NOT NULL);
+         CREATE TABLE IF NOT EXISTS replay (spk_id INTEGER NOT NULL, fp BLOB NOT NULL, PRIMARY KEY (spk_id, fp)) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS messages (
+             id INTEGER PRIMARY KEY,
+             contact INTEGER NOT NULL,
+             outgoing INTEGER NOT NULL,
+             body BLOB NOT NULL,
+             at INTEGER NOT NULL,
+             expires_at INTEGER);
+         CREATE INDEX IF NOT EXISTS messages_by_contact ON messages (contact, id);
+         CREATE INDEX IF NOT EXISTS messages_by_expiry ON messages (expires_at) WHERE expires_at IS NOT NULL;",
+    ))?;
+    let existing: Option<i64> = st(conn
+        .query_row("SELECT v FROM meta WHERE k = 'schema_version'", [], |r| r.get(0))
+        .optional())?;
+    match existing {
+        None => {
+            st(conn.execute("INSERT INTO meta (k, v) VALUES ('schema_version', ?1)", [SCHEMA_VERSION]))?;
+        }
+        Some(SCHEMA_VERSION) => {}
+        Some(_) => return Err(Error::Storage), // made by a newer app version
+    }
+    Ok(())
+}
+
+/// Overwrites a file with zeros, syncs and deletes it. Best effort: on flash the
+/// old blocks may survive, which is why compaction also destroys the key.
+fn wipe_file(path: &Path) {
+    if let Ok(meta) = fs::metadata(path) {
+        if let Ok(mut f) = OpenOptions::new().write(true).open(path) {
+            let zeros = [0u8; 64 * 1024];
+            let mut left = meta.len();
+            while left > 0 {
+                let n = usize::try_from(left.min(zeros.len() as u64)).unwrap_or(zeros.len());
+                if f.write_all(zeros.get(..n).unwrap_or(&zeros)).is_err() {
+                    break;
+                }
+                left -= n as u64;
+            }
+            let _ = f.sync_all();
+        }
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn wipe_db_files(dir: &Path, generation: u64) {
+    let base = dir.join(db_name(generation));
+    for suffix in ["", "-journal", "-wal", "-shm"] {
+        let mut p = base.clone().into_os_string();
+        p.push(suffix);
+        wipe_file(Path::new(&p));
+    }
+}
+
+/* ---------------------------------- store --------------------------------- */
+
+impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
+    /// Creates a new store in `dir`. Fails with [`Error::AlreadyExists`] if one is there.
+    pub fn create<R: CryptoRngCore + ?Sized>(
+        rng: &mut R,
+        dir: &Path,
+        passphrase: &str,
+        keystore: &'k K,
+        kdf: KdfParams,
+    ) -> Result<Self, Error> {
+        if passphrase.is_empty() {
+            return Err(Error::Unlock);
+        }
+        if dir.join(KEYFILE).exists() {
+            return Err(Error::AlreadyExists);
+        }
+        kdf.check()?;
+        fs::create_dir_all(dir).map_err(|_| Error::Storage)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|_| Error::Storage)?;
+        }
+        let mut salt = [0u8; 16];
+        rng.fill_bytes(&mut salt);
+        let alias = new_alias(rng);
+        keystore.create_key(&alias)?;
+        let mut device_secret = Zeroizing::new([0u8; 32]);
+        rng.fill_bytes(device_secret.as_mut());
+        let wrapped = keystore.wrap(&alias, &device_secret)?;
+        let entry = KeyEntry { generation: 1, kdf, salt, alias, wrapped };
+        let pass_key = derive_pass_key(passphrase, &salt, kdf)?;
+        let db_key = derive_db_key(&pass_key, &device_secret, &entry)?;
+        wipe_db_files(dir, 1); // leftovers from a create that crashed before the key file
+        let conn = open_connection(&dir.join(db_name(1)), &db_key)?;
+        init_schema(&conn)?;
+        let keyfile = KeyFile { current: entry, pending: None, retired: Vec::new() };
+        write_atomic(dir, KEYFILE, &keyfile.encode()?)?;
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            conn,
+            keyfile,
+            pass_key,
+            keystore,
+            #[cfg(test)]
+            db_key,
+            #[cfg(test)]
+            fail_at: None,
+        })
+    }
+
+    /// Unlocks an existing store. Needs the passphrase **and** this device's
+    /// hardware key; any failure is [`Error::Unlock`]. Also finishes or rolls
+    /// back a key rotation that a crash interrupted.
+    pub fn open(dir: &Path, passphrase: &str, keystore: &'k K) -> Result<Self, Error> {
+        let bytes = fs::read(dir.join(KEYFILE)).map_err(|_| Error::Storage)?;
+        let keyfile = KeyFile::decode(&bytes)?;
+        let entry = keyfile.current.clone();
+        // Passphrase first, hardware second, one error for both: timing and errors
+        // don't reveal which factor was wrong.
+        let pass_key = derive_pass_key(passphrase, &entry.salt, entry.kdf)?;
+        let device_secret = keystore.unwrap(&entry.alias, &entry.wrapped).map_err(|_| Error::Unlock)?;
+        let db_key = derive_db_key(&pass_key, &device_secret, &entry)?;
+        drop(device_secret);
+        let conn = open_connection(&dir.join(db_name(entry.generation)), &db_key)?;
+        init_schema(&conn)?;
+        let mut store = Self {
+            dir: dir.to_path_buf(),
+            conn,
+            keyfile,
+            pass_key,
+            keystore,
+            #[cfg(test)]
+            db_key,
+            #[cfg(test)]
+            fail_at: None,
+        };
+        // Only after a successful unlock: a tampered key file can't make us
+        // destroy hardware keys or files.
+        store.recover()?;
+        Ok(store)
+    }
+
+    /// Cleans up after an interrupted rotation.
+    fn recover(&mut self) -> Result<(), Error> {
+        let current = self.keyfile.current.clone();
+        let mut changed = false;
+        if let Some(p) = self.keyfile.pending.take() {
+            // Rotation never committed: the half-written copy is useless.
+            wipe_db_files(&self.dir, p.generation);
+            if p.alias != current.alias {
+                self.keystore.delete_key(&p.alias)?;
+            }
+            changed = true;
+        }
+        if !self.keyfile.retired.is_empty() {
+            // Rotation committed: destroy the old keys (crypto-erasure).
+            for a in std::mem::take(&mut self.keyfile.retired) {
+                if a != current.alias {
+                    self.keystore.delete_key(&a)?;
+                }
+            }
+            changed = true;
+        }
+        // Any database file from another generation is stale.
+        if let Ok(entries) = fs::read_dir(&self.dir) {
+            for e in entries.flatten() {
+                let name = e.file_name();
+                let Some(name) = name.to_str() else { continue };
+                let Some(rest) = name.strip_prefix("undertone.") else { continue };
+                let Some(num) = rest.split('.').next().and_then(|n| n.parse::<u64>().ok()) else { continue };
+                if num != current.generation && rest.contains(".db") {
+                    wipe_db_files(&self.dir, num);
+                }
+            }
+        }
+        if changed {
+            write_atomic(&self.dir, KEYFILE, &self.keyfile.encode()?)?;
+        }
+        Ok(())
+    }
+
+    /* --------------------------- key rotation --------------------------- */
+
+    /// Crypto-erasure. Copies the live data into a fresh database under a new key
+    /// (new hardware key, new device secret), then destroys the old hardware key.
+    /// Afterwards nothing that was deleted before can be recovered from any copy
+    /// of the old file, journal or flash blocks, even with the passphrase.
+    pub fn secure_compact<R: CryptoRngCore + ?Sized>(&mut self, rng: &mut R) -> Result<(), Error> {
+        self.rotate(rng, None)
+    }
+
+    /// Changes the passphrase. Also rotates the hardware key and compacts.
+    pub fn change_passphrase<R: CryptoRngCore + ?Sized>(
+        &mut self,
+        rng: &mut R,
+        new_passphrase: &str,
+        kdf: KdfParams,
+    ) -> Result<(), Error> {
+        if new_passphrase.is_empty() {
+            return Err(Error::Unlock);
+        }
+        self.rotate(rng, Some((new_passphrase, kdf)))
+    }
+
+    fn rotate<R: CryptoRngCore + ?Sized>(&mut self, rng: &mut R, new_pass: Option<(&str, KdfParams)>) -> Result<(), Error> {
+        let old = self.keyfile.current.clone();
+        let generation = old.generation.checked_add(1).ok_or(Error::Storage)?;
+        let alias = new_alias(rng);
+        self.keystore.create_key(&alias)?;
+        let mut device_secret = Zeroizing::new([0u8; 32]);
+        rng.fill_bytes(device_secret.as_mut());
+        let wrapped = self.keystore.wrap(&alias, &device_secret)?;
+        let (salt, kdf, pass_key) = match new_pass {
+            Some((p, kdf)) => {
+                let mut salt = [0u8; 16];
+                rng.fill_bytes(&mut salt);
+                let k = derive_pass_key(p, &salt, kdf)?;
+                (salt, kdf, k)
+            }
+            None => (old.salt, old.kdf, self.pass_key.clone()),
+        };
+        let entry = KeyEntry { generation, kdf, salt, alias, wrapped };
+        let new_key = derive_db_key(&pass_key, &device_secret, &entry)?;
+        drop(device_secret);
+
+        // 1. Record the intent, so a crash from here on can be rolled back.
+        let pending = KeyFile { current: old.clone(), pending: Some(entry.clone()), retired: self.keyfile.retired.clone() };
+        write_atomic(&self.dir, KEYFILE, &pending.encode()?)?;
+        self.keyfile = pending;
+        self.failpoint_pending()?;
+
+        // 2. Copy the live data into a brand-new file under the new key. The copy
+        //    has no free pages, so no deleted data comes along. On an ordinary
+        //    failure, roll back at once (the old database is untouched).
+        let new_path = self.dir.join(db_name(generation));
+        if let Err(e) = self.export_to(&new_path, generation, &new_key) {
+            let _ = self.recover();
+            return Err(e);
+        }
+        self.failpoint_export()?;
+
+        // 3. Commit: the key file now points at the new generation.
+        let mut retired = self.keyfile.retired.clone();
+        retired.push(old.alias.clone());
+        let committed = KeyFile { current: entry, pending: None, retired };
+        write_atomic(&self.dir, KEYFILE, &committed.encode()?)?;
+        self.keyfile = committed;
+        self.failpoint_switch()?;
+
+        // 4. Switch connections, then destroy the old file and the old hardware key.
+        let conn = open_connection(&new_path, &new_key)?;
+        self.conn = conn;
+        self.pass_key = pass_key;
+        #[cfg(test)]
+        {
+            self.db_key = new_key;
+        }
+        wipe_db_files(&self.dir, old.generation);
+        self.recover()
+    }
+
+    fn export_to(&self, new_path: &Path, generation: u64, new_key: &[u8; 32]) -> Result<(), Error> {
+        wipe_db_files(&self.dir, generation);
+        let path_str = new_path.to_str().ok_or(Error::Storage)?;
+        let lit = raw_key_literal(new_key);
+        st(self.conn.execute("ATTACH DATABASE ?1 AS rotated KEY ?2", params![path_str, lit.as_str()]))?;
+        let exported = apply_pragmas(&self.conn, "rotated")
+            .and_then(|()| st(self.conn.query_row("SELECT sqlcipher_export('rotated')", [], |_| Ok(()))));
+        st(self.conn.execute_batch("DETACH DATABASE rotated;"))?;
+        exported?;
+        OpenOptions::new()
+            .write(true)
+            .open(new_path)
+            .and_then(|f| f.sync_all())
+            .map_err(|_| Error::Storage)?;
+        sync_dir(&self.dir)
+    }
+
+    #[cfg(test)]
+    fn failpoint_pending(&self) -> Result<(), Error> {
+        if self.fail_at == Some(CrashAfter::PendingWritten) { Err(Error::Storage) } else { Ok(()) }
+    }
+    #[cfg(test)]
+    fn failpoint_export(&self) -> Result<(), Error> {
+        if self.fail_at == Some(CrashAfter::Exported) { Err(Error::Storage) } else { Ok(()) }
+    }
+    #[cfg(test)]
+    fn failpoint_switch(&self) -> Result<(), Error> {
+        if self.fail_at == Some(CrashAfter::Switched) { Err(Error::Storage) } else { Ok(()) }
+    }
+    #[cfg(not(test))]
+    fn failpoint_pending(&self) -> Result<(), Error> {
+        Ok(())
+    }
+    #[cfg(not(test))]
+    fn failpoint_export(&self) -> Result<(), Error> {
+        Ok(())
+    }
+    #[cfg(not(test))]
+    fn failpoint_switch(&self) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /* ------------------------------ account ------------------------------ */
+
+    /// Saves this device's account (all secret keys).
+    pub fn save_account(&self, account: &Account) -> Result<(), Error> {
+        let secret = account.to_secret_bytes();
+        st(self.conn.execute(
+            "INSERT INTO account (id, secret) VALUES (1, ?1) ON CONFLICT (id) DO UPDATE SET secret = excluded.secret",
+            [secret.as_slice()],
+        ))?;
+        Ok(())
+    }
+
+    /// Loads the account, if one was saved.
+    pub fn load_account(&self) -> Result<Option<Account>, Error> {
+        let secret: Option<Zeroizing<Vec<u8>>> = st(self
+            .conn
+            .query_row("SELECT secret FROM account WHERE id = 1", [], |r| r.get::<_, Vec<u8>>(0).map(Zeroizing::new))
+            .optional())?;
+        secret.map(|s| Account::from_secret_bytes(&s)).transpose()
+    }
+
+    /* ------------------------------ contacts ----------------------------- */
+
+    /// Adds or updates a contact.
+    pub fn save_contact(&self, c: &Contact) -> Result<(), Error> {
+        st(self.conn.execute(
+            "INSERT INTO contacts (account, identity, name, verified, disappear_secs) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (account) DO UPDATE SET identity = excluded.identity, name = excluded.name,
+                 verified = excluded.verified, disappear_secs = excluded.disappear_secs",
+            params![
+                i64_of(c.identity.account.as_u64())?,
+                c.identity.to_bytes().as_slice(),
+                c.name,
+                c.verified,
+                c.disappear_after_secs
+            ],
+        ))?;
+        Ok(())
+    }
+
+    /// Looks up a contact.
+    pub fn contact(&self, account: AccountNumber) -> Result<Option<Contact>, Error> {
+        let row: Option<(Vec<u8>, String, bool, Option<u32>)> = st(self
+            .conn
+            .query_row(
+                "SELECT identity, name, verified, disappear_secs FROM contacts WHERE account = ?1",
+                [i64_of(account.as_u64())?],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional())?;
+        row.map(|(id, name, verified, disappear_after_secs)| {
+            Ok(Contact { identity: PublicIdentity::from_bytes(&id)?, name, verified, disappear_after_secs })
+        })
+        .transpose()
+    }
+
+    /// Deletes a contact with its session and every message.
+    pub fn delete_contact(&mut self, account: AccountNumber) -> Result<(), Error> {
+        let a = i64_of(account.as_u64())?;
+        let tx = st(self.conn.transaction())?;
+        st(tx.execute("DELETE FROM messages WHERE contact = ?1", [a]))?;
+        st(tx.execute("DELETE FROM sessions WHERE account = ?1", [a]))?;
+        st(tx.execute("DELETE FROM contacts WHERE account = ?1", [a]))?;
+        st(tx.commit())
+    }
+
+    /* ------------------------------ sessions ----------------------------- */
+
+    /// Saves a session. The previous state (old ratchet keys) is overwritten.
+    pub fn save_session(&self, session: &Session) -> Result<(), Error> {
+        save_session_on(&self.conn, session)
+    }
+
+    /// Loads the session with a contact.
+    pub fn load_session(&self, account: AccountNumber) -> Result<Option<Session>, Error> {
+        let state: Option<Zeroizing<Vec<u8>>> = st(self
+            .conn
+            .query_row("SELECT state FROM sessions WHERE account = ?1", [i64_of(account.as_u64())?], |r| {
+                r.get::<_, Vec<u8>>(0).map(Zeroizing::new)
+            })
+            .optional())?;
+        state.map(|s| Session::from_bytes(&s)).transpose()
+    }
+
+    /// Accepts a first message and stores the new session, in **one transaction**:
+    /// either the one-time keys are consumed *and* the session is saved, or
+    /// nothing changes.
+    pub fn receive_first_message<R: CryptoRngCore + ?Sized>(
+        &mut self,
+        rng: &mut R,
+        me: &Account,
+        sender: &PublicIdentity,
+        wire: &[u8],
+    ) -> Result<(Session, Zeroizing<Vec<u8>>), Error> {
+        let tx = st(self.conn.transaction())?;
+        let (session, plaintext) = {
+            let mut keys = SqlPreKeys { conn: &tx };
+            Session::accept(rng, me, &mut keys, sender, wire)?
+        };
+        save_session_on(&tx, &session)?;
+        st(tx.commit())?;
+        Ok((session, plaintext))
+    }
+
+    /* ------------------------------ prekeys ------------------------------ */
+
+    /// Stores a signed prekey.
+    pub fn add_signed_prekey(&self, k: &SignedPreKey) -> Result<(), Error> {
+        st(self.conn.execute("INSERT INTO signed_prekeys (id, data) VALUES (?1, ?2)", params![k.id(), k.to_bytes().as_slice()]))?;
+        Ok(())
+    }
+
+    /// Stores a KEM prekey.
+    pub fn add_kem_prekey(&self, k: &KemPreKey) -> Result<(), Error> {
+        st(self.conn.execute(
+            "INSERT INTO kem_prekeys (id, last_resort, data) VALUES (?1, ?2, ?3)",
+            params![k.id(), k.is_last_resort(), k.to_bytes().as_slice()],
+        ))?;
+        Ok(())
+    }
+
+    /// Stores a one-time prekey.
+    pub fn add_one_time_prekey(&self, k: &OneTimePreKey) -> Result<(), Error> {
+        st(self.conn.execute("INSERT INTO one_time_prekeys (id, data) VALUES (?1, ?2)", params![k.id(), k.to_bytes().as_slice()]))?;
+        Ok(())
+    }
+
+    /// Deletes an old signed prekey and its replay-cache entries.
+    pub fn remove_signed_prekey(&mut self, id: u32) -> Result<(), Error> {
+        let tx = st(self.conn.transaction())?;
+        st(tx.execute("DELETE FROM signed_prekeys WHERE id = ?1", [id]))?;
+        st(tx.execute("DELETE FROM replay WHERE spk_id = ?1", [id]))?;
+        st(tx.commit())
+    }
+
+    /* ------------------------------ messages ----------------------------- */
+
+    /// Stores a message. `expires_at` (Unix seconds) makes it disappear.
+    pub fn insert_message(
+        &self,
+        contact: AccountNumber,
+        outgoing: bool,
+        body: &[u8],
+        at: u64,
+        expires_at: Option<u64>,
+    ) -> Result<i64, Error> {
+        st(self.conn.execute(
+            "INSERT INTO messages (contact, outgoing, body, at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![i64_of(contact.as_u64())?, outgoing, body, i64_of(at)?, expires_at.map(i64_of).transpose()?],
+        ))?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// All messages with a contact, oldest first.
+    pub fn messages(&self, contact: AccountNumber) -> Result<Vec<StoredMessage>, Error> {
+        let mut stmt = st(self.conn.prepare(
+            "SELECT id, outgoing, body, at, expires_at FROM messages WHERE contact = ?1 ORDER BY id",
+        ))?;
+        let rows = st(stmt.query_map([i64_of(contact.as_u64())?], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, Zeroizing::new(r.get::<_, Vec<u8>>(2)?), r.get::<_, i64>(3)?, r.get::<_, Option<i64>>(4)?))
+        }))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, outgoing, body, at, exp) = st(row)?;
+            out.push(StoredMessage {
+                id,
+                contact,
+                outgoing,
+                body,
+                at: u64::try_from(at).map_err(|_| Error::Malformed)?,
+                expires_at: exp.map(u64::try_from).transpose().map_err(|_| Error::Malformed)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Deletes one message. Its bytes are zeroed in the file immediately.
+    pub fn delete_message(&self, id: i64) -> Result<bool, Error> {
+        Ok(st(self.conn.execute("DELETE FROM messages WHERE id = ?1", [id]))? > 0)
+    }
+
+    /// Deletes every message with a contact.
+    pub fn delete_conversation(&self, contact: AccountNumber) -> Result<usize, Error> {
+        st(self.conn.execute("DELETE FROM messages WHERE contact = ?1", [i64_of(contact.as_u64())?]))
+    }
+
+    /// Deletes every disappearing message whose time is up. Call on start-up, on a
+    /// timer, and before showing a chat.
+    pub fn purge_expired(&self, now: u64) -> Result<usize, Error> {
+        st(self.conn.execute(
+            "DELETE FROM messages WHERE expires_at IS NOT NULL AND expires_at <= ?1",
+            [i64_of(now)?],
+        ))
+    }
+
+    /* ---------------------------- test hooks ----------------------------- */
+
+    #[cfg(test)]
+    pub(crate) fn db_path_for_tests(&self) -> PathBuf {
+        self.dir.join(db_name(self.keyfile.current.generation))
+    }
+    #[cfg(test)]
+    pub(crate) fn db_key_for_tests(&self) -> [u8; 32] {
+        *self.db_key
+    }
+    #[cfg(test)]
+    pub(crate) fn set_secure_delete_for_tests(&self, on: bool) {
+        let _ = self.conn.execute_batch(if on { "PRAGMA secure_delete = ON;" } else { "PRAGMA secure_delete = OFF;" });
+    }
+    #[cfg(test)]
+    pub(crate) fn fail_rotation_at(&mut self, p: CrashAfter) {
+        self.fail_at = Some(p);
+    }
+    #[cfg(test)]
+    pub(crate) fn current_alias_for_tests(&self) -> String {
+        self.keyfile.current.alias.clone()
+    }
+}
+
+fn save_session_on(conn: &Connection, session: &Session) -> Result<(), Error> {
+    let state = session.to_bytes()?;
+    st(conn.execute(
+        "INSERT INTO sessions (account, state) VALUES (?1, ?2) ON CONFLICT (account) DO UPDATE SET state = excluded.state",
+        params![i64_of(session.peer().account.as_u64())?, state.as_slice()],
+    ))?;
+    Ok(())
+}
+
+/// `PreKeyStore` over a connection or an open transaction.
+struct SqlPreKeys<'c> {
+    conn: &'c Connection,
+}
+
+fn load_blob(conn: &Connection, sql: &str, id: u32) -> Result<Option<Zeroizing<Vec<u8>>>, Error> {
+    st(conn.query_row(sql, [id], |r| r.get::<_, Vec<u8>>(0).map(Zeroizing::new)).optional())
+}
+
+impl PreKeyStore for SqlPreKeys<'_> {
+    fn signed_prekey(&self, id: u32) -> Result<Option<SignedPreKey>, Error> {
+        load_blob(self.conn, "SELECT data FROM signed_prekeys WHERE id = ?1", id)?
+            .map(|b| SignedPreKey::from_bytes(&b))
+            .transpose()
+    }
+    fn kem_prekey(&self, id: u32) -> Result<Option<KemPreKey>, Error> {
+        load_blob(self.conn, "SELECT data FROM kem_prekeys WHERE id = ?1", id)?
+            .map(|b| KemPreKey::from_bytes(&b))
+            .transpose()
+    }
+    fn one_time_prekey(&self, id: u32) -> Result<Option<OneTimePreKey>, Error> {
+        load_blob(self.conn, "SELECT data FROM one_time_prekeys WHERE id = ?1", id)?
+            .map(|b| OneTimePreKey::from_bytes(&b))
+            .transpose()
+    }
+    fn has_seen_initial_message(&self, spk_id: u32, fingerprint: &[u8; 32]) -> Result<bool, Error> {
+        st(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM replay WHERE spk_id = ?1 AND fp = ?2)",
+            params![spk_id, fingerprint.as_slice()],
+            |r| r.get(0),
+        ))
+    }
+    fn commit_first_message(
+        &mut self,
+        spk_id: u32,
+        fingerprint: [u8; 32],
+        one_time_prekey: Option<u32>,
+        one_time_kem_prekey: Option<u32>,
+    ) -> Result<(), Error> {
+        if let Some(id) = one_time_prekey {
+            st(self.conn.execute("DELETE FROM one_time_prekeys WHERE id = ?1", [id]))?;
+        }
+        if let Some(id) = one_time_kem_prekey {
+            st(self.conn.execute("DELETE FROM kem_prekeys WHERE id = ?1 AND last_resort = 0", [id]))?;
+        }
+        st(self.conn.execute(
+            "INSERT OR IGNORE INTO replay (spk_id, fp) VALUES (?1, ?2)",
+            params![spk_id, fingerprint.as_slice()],
+        ))?;
+        Ok(())
+    }
+}
+
+impl<K: HardwareKeystore + ?Sized> PreKeyStore for Store<'_, K> {
+    fn signed_prekey(&self, id: u32) -> Result<Option<SignedPreKey>, Error> {
+        SqlPreKeys { conn: &self.conn }.signed_prekey(id)
+    }
+    fn kem_prekey(&self, id: u32) -> Result<Option<KemPreKey>, Error> {
+        SqlPreKeys { conn: &self.conn }.kem_prekey(id)
+    }
+    fn one_time_prekey(&self, id: u32) -> Result<Option<OneTimePreKey>, Error> {
+        SqlPreKeys { conn: &self.conn }.one_time_prekey(id)
+    }
+    fn has_seen_initial_message(&self, spk_id: u32, fingerprint: &[u8; 32]) -> Result<bool, Error> {
+        SqlPreKeys { conn: &self.conn }.has_seen_initial_message(spk_id, fingerprint)
+    }
+    fn commit_first_message(
+        &mut self,
+        spk_id: u32,
+        fingerprint: [u8; 32],
+        one_time_prekey: Option<u32>,
+        one_time_kem_prekey: Option<u32>,
+    ) -> Result<(), Error> {
+        let tx = st(self.conn.transaction())?;
+        SqlPreKeys { conn: &tx }.commit_first_message(spk_id, fingerprint, one_time_prekey, one_time_kem_prekey)?;
+        st(tx.commit())
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -323,6 +323,17 @@ impl Ratchet {
         Ok(())
     }
 
+    /// Every secret in the state (ratchet private key, root and chain keys,
+    /// skipped message keys), so storage tests can check none of it lingers.
+    #[cfg(test)]
+    pub(crate) fn secrets_for_tests(&self) -> Vec<[u8; 32]> {
+        let mut v = vec![*self.dhs.as_bytes(), *self.rk];
+        v.extend(self.cks.iter().map(|k| **k));
+        v.extend(self.ckr.iter().map(|k| **k));
+        v.extend(self.skipped.iter().map(|s| *s.mk));
+        v
+    }
+
     /* ------------------------- persistence ------------------------- */
 
     /// Serializes the full state for the encrypted database. Wiped on drop.

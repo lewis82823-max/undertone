@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 use crate::account::{Account, PublicIdentity};
 use crate::codec::Reader;
 use crate::pqxdh::{self, PREKEY_HEADER_LEN, PreKeyHeader};
-use crate::prekeys::{PreKeyBundle, PreKeyStore};
+use crate::prekeys::{OneTimePreKey, PreKeyBundle, PreKeyStore};
 use crate::ratchet::{self, Ratchet};
 use crate::sealed_sender::MAX_CONTENT_LEN;
 use crate::Error;
@@ -88,27 +88,26 @@ impl Session {
         let header = PreKeyHeader::decode(&mut r)?;
         let message = r.rest();
         let fingerprint = header.fingerprint();
-        if store.has_seen_initial_message(header.spk_id, &fingerprint) {
+        if store.has_seen_initial_message(header.spk_id, &fingerprint)? {
             return Err(Error::Replay);
         }
-        let spk = store.signed_prekey(header.spk_id).ok_or(Error::UnknownPreKey)?;
-        let kem = store.kem_prekey(header.kem_id).ok_or(Error::UnknownPreKey)?;
+        let spk = store.signed_prekey(header.spk_id)?.ok_or(Error::UnknownPreKey)?;
+        let kem = store.kem_prekey(header.kem_id)?.ok_or(Error::UnknownPreKey)?;
         let opk = match header.opk_id {
-            Some(id) => Some(store.one_time_prekey(id).ok_or(Error::UnknownPreKey)?),
+            Some(id) => Some(store.one_time_prekey(id)?.ok_or(Error::UnknownPreKey)?),
             None => None,
         };
         let est = pqxdh::respond(me, sender, &header, &spk, &kem, opk.as_ref())?;
         let mut ratchet = Ratchet::init_responder(&est.sk, spk.secret().clone(), est.ad);
         let plaintext = ratchet.decrypt(rng, message)?;
 
-        // Authenticated: now commit.
-        if let Some(o) = &opk {
-            store.remove_one_time_prekey(o.id());
-        }
-        if !kem.is_last_resort() {
-            store.remove_kem_prekey(kem.id());
-        }
-        store.record_initial_message(header.spk_id, fingerprint);
+        // Authenticated: now commit, atomically.
+        store.commit_first_message(
+            header.spk_id,
+            fingerprint,
+            opk.as_ref().map(OneTimePreKey::id),
+            (!kem.is_last_resort()).then(|| kem.id()),
+        )?;
         let session = Self {
             peer: sender.clone(),
             ratchet,
@@ -181,6 +180,11 @@ impl Session {
         wire.first() == Some(&TYPE_PREKEY)
     }
 
+    #[cfg(test)]
+    pub(crate) fn secrets_for_tests(&self) -> Vec<[u8; 32]> {
+        self.ratchet.secrets_for_tests()
+    }
+
     /* ------------------------- persistence ------------------------- */
 
     /// Serializes the session for the encrypted database. Wiped on drop.
@@ -239,7 +243,7 @@ const _: () = assert!(MAX_FIRST_PLAINTEXT == 375 && MAX_PLAINTEXT == 1989);
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
-    use crate::prekeys::{KemPreKey, MemoryPreKeyStore, OneTimePreKey, SignedPreKey};
+    use crate::prekeys::{KemPreKey, MemoryPreKeyStore, SignedPreKey};
     use crate::sealed_sender::{VerifiedRecipient, open, seal};
     use rand_core::OsRng;
 
@@ -267,9 +271,9 @@ mod tests {
     fn bundle_from(p: &Peer, opk: Option<u32>, kem: u32) -> PreKeyBundle {
         PreKeyBundle {
             identity: p.acct.public_identity(),
-            signed_prekey: p.store.signed_prekey(1).unwrap().public(),
-            kem_prekey: p.store.kem_prekey(kem).unwrap().public(),
-            one_time_prekey: opk.map(|i| p.store.one_time_prekey(i).unwrap().public()),
+            signed_prekey: p.store.signed_prekey(1).unwrap().unwrap().public(),
+            kem_prekey: p.store.kem_prekey(kem).unwrap().unwrap().public(),
+            one_time_prekey: opk.map(|i| p.store.one_time_prekey(i).unwrap().unwrap().public()),
         }
     }
 
@@ -288,7 +292,7 @@ mod tests {
         let (mut sb, pt) = Session::accept(&mut OsRng, &b.acct, &mut b.store, &opened.sender, &opened.content).unwrap();
         assert_eq!(pt.as_slice(), b"hello bob");
         assert_eq!(b.store.one_time_prekeys_left(), (0, 0), "one-time keys consumed");
-        assert!(b.store.kem_prekey(999).is_some(), "last resort kept");
+        assert!(b.store.kem_prekey(999).unwrap().is_some(), "last resort kept");
 
         // Bob → Alice.
         let to_alice = VerifiedRecipient::new(&alice.public_identity(), &alice.signed_kem_public_key()).unwrap();

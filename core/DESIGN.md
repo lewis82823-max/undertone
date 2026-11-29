@@ -1,7 +1,7 @@
 # Undertone messenger: threat model and architecture
 
-Status: **draft v0.2**. Accounts, Sealed Sender, prekeys, PQXDH and the Double
-Ratchet are implemented in `src/`. Everything else is design only and is marked *planned*.
+Status: **draft v0.3**. Accounts, Sealed Sender, prekeys, PQXDH, the Double
+Ratchet and encrypted storage are implemented in `src/`. Everything else is design only and is marked *planned*.
 
 ## 1. Threat model
 
@@ -34,7 +34,7 @@ Ratchet are implemented in `src/`. Everything else is design only and is marked 
 | Malformed-input / oracle attacks | One opaque `Decrypt` error; constant-time unpadding; low-order-point and FIPS 203 key checks | `sealed_sender.rs` |
 | IP address leaks | All traffic over Tor (Arti) or a Nym mixnet; no direct client-to-server or P2P connections | transport (planned) |
 | Server logs and disk forensics | RAM-only boot image, no swap, no persistent volumes, no logging | server (planned) |
-| Device seizure | SQLCipher with an Argon2id-derived key; secrets zeroed in memory | storage (planned) |
+| Device seizure | SQLCipher keyed by Argon2id **and** a hardware-keystore secret; secure delete; crypto-erasing compaction; secrets zeroed in memory | `storage/` |
 
 ### Residual risks we can't remove (stated honestly)
 * **The recipient's mailbox is visible to the server.** Sealed Sender hides the
@@ -72,7 +72,7 @@ Ratchet are implemented in `src/`. Everything else is design only and is marked 
  │  │ ratchet        Double Ratchet, ChaCha20-Poly1305, atomic decrypt         [DONE]      │ │
  │  │ session        PQXDH + ratchet, fits one envelope, persistable           [DONE]      │ │
  │  │ pq_ratchet     SPQR-style ML-KEM ratchet for PQ post-compromise security [planned]   │ │
- │  │ storage        SQLCipher, key = Argon2id(passphrase, salt) ⊕ keystore    [planned]   │ │
+ │  │ storage        SQLCipher; key = HKDF(Argon2id(pass) ‖ hw-wrapped secret) [DONE]      │ │
  │  │ transport      Arti (Tor) / Nym client, fixed-size cells, cover traffic  [planned]   │ │
  │  └──────────────────────────────────────────────────────────────────────────────────┘ │
  └───────────────────────────────┬───────────────────────────────────────────────────────┘
@@ -155,11 +155,51 @@ module exists.
   same session; a replayed one is refused even when only last-resort keys were used.
 * `to_bytes` / `from_bytes` for the SQLCipher store (next module).
 
+### `storage`
+* **Key:** `db_key = HKDF-SHA-256(Argon2id(NFKC(pass), salt, 64 MiB/t=3/p=4) ‖ device_secret)`.
+  The device secret is random and stored only wrapped by a non-exportable hardware key
+  (Android StrongBox/TEE AES-GCM, or Secure Enclave ECIES). The platform requirements
+  are in `storage/keystore.rs`. SQLCipher 4 is used with that raw key.
+* **Both factors are required, proven by tests:** wrong passphrase on the right
+  device, the right passphrase with the files copied to another device, an attacker
+  re-creating the key alias elsewhere, and a destroyed hardware key all fail with
+  the same `Error::Unlock`. The passphrase is checked before the hardware, so neither
+  the error nor the timing reveals which factor was wrong.
+* **Secure deletion, proven by tests:** a test-only decryptor reads every page of the
+  file, free pages included. Deleted messages (in-page and overflow), deleted
+  conversations, expired disappearing messages and old ratchet state are absent.
+  Each test has a control run with `secure_delete` off that *does* find the
+  leftovers, so the tests can't pass trivially. Settings: `secure_delete=ON`,
+  `journal_mode=DELETE` (no WAL), `temp_store=MEMORY`, `cipher_memory_security=ON`,
+  SQLCipher logging off. The store refuses to run if it finds plain SQLite.
+* **Crypto-erasure:** `secure_compact()` copies the live data into a new file under
+  a new hardware key and device secret, then destroys the old hardware key. A
+  test keeps a full copy of the old files (standing in for flash remnants or
+  backups) and shows it can't be opened afterwards, even with the right passphrase
+  on the right device. `change_passphrase()` does the same with a new Argon2id salt.
+* **Crash safety:** rotation is journaled in the key file (pending / retired).
+  Tests crash at each of the three steps; the store reopens with all data and
+  exactly one hardware key. Cleanup runs only after a successful unlock, so a
+  tampered key file can't make the app destroy keys.
+* **Atomic first messages:** `receive_first_message` consumes one-time prekeys and
+  saves the new session in one SQL transaction.
+* **Limits:**
+  * Flash and copy-on-write filesystems can keep old *encrypted* blocks after any
+    overwrite. Only compaction (destroying the key) truly removes them. The app
+    should compact after user deletions and periodically.
+  * Unlocked data is protected only by the OS while the app runs.
+  * The hardware binding is only as strong as the platform implementation
+    (the software keystore is test-only and behind a feature flag).
+
 ## 4. Dependencies (all from crates.io, pinned in Cargo.lock)
 `ed25519-dalek 2`, `x25519-dalek 2`, `libcrux-ml-kem 0.0.12` (Cryspen, FIPS 203,
 formally verified with hax/F\* for correctness, panic freedom and secret-independent
 timing; also used by Signal), `chacha20poly1305 0.10`, `hkdf 0.12`, `hmac 0.12`, `sha2 0.10`,
-`subtle`, `zeroize`, `rand_core` (OsRng).
+`subtle`, `zeroize`, `rand_core` (OsRng), `rusqlite 0.43` with bundled SQLCipher +
+vendored OpenSSL, `argon2 0.6`, `unicode-normalization`.
+
+Minimum Rust is 1.87 so the patched `ctutils` (RUSTSEC-2026-0385, a timing issue in
+0.4.2, pulled in by `argon2`) is used.
 
 libcrux is pinned exactly (`=0.0.12`) because it is pre-1.0. Upgrades must be reviewed.
 It was cross-checked against RustCrypto `ml-kem` on 200 random seeds: identical keys
@@ -171,10 +211,8 @@ macros libcrux uses for its verification annotations. It is a build-time
 proc-macro and none of its code ends up in the binary. Re-check when libcrux updates.
 
 ## 5. Planned modules (in order)
-1. **storage**: SQLCipher database keyed by Argon2id(passphrase) combined with a
-   hardware-backed key (Android Keystore / iOS Secure Enclave); implements
-   `PreKeyStore` and stores sessions, contacts and disappearing-message timers.
-2. **pq_ratchet**: SPQR-style sparse ML-KEM ratchet mixed into the root key, for
+1. **pq_ratchet**: SPQR-style sparse ML-KEM ratchet mixed into the root key, for
    post-compromise security against quantum attackers.
-3. **transport**: Arti (Tor) client and fixed-size cells, then Nym and cover traffic.
-4. **server**: RAM-only mailbox and prekey directory.
+2. **transport**: Arti (Tor) client and fixed-size cells, then Nym and cover traffic.
+3. **server**
+4. **ffi + platform keystores**: uniffi bindings; Kotlin/Swift `HardwareKeystore`.: RAM-only mailbox and prekey directory.
