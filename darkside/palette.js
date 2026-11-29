@@ -29,6 +29,16 @@
     ['Tool', 'IOC extractor', 'indicators', go('#toolkit/ioc')],
     ['Tool', 'Decode & hash', 'base64, hex, jwt', go('#toolkit/decode')],
     ['Tool', 'Leaked password check', 'breaches', go('#toolkit/pwned')],
+    ['Tool', 'Link inspector', 'phishing, redirects, homographs', go('#toolkit/link')],
+    ['Tool', 'QR code decoder', 'quishing', go('#toolkit/qr')],
+    ['Tool', 'File hasher', 'malware lookup', go('#toolkit/hashfile')],
+    ['Tool', 'Photo cleaner', 'remove metadata', go('#toolkit/clean')],
+    ['Tool', 'Text compare', 'diff', go('#toolkit/diff')],
+    ['Tool', 'Nearby places', 'geolocation, OpenStreetMap', go('#toolkit/nearby')],
+    ['Tool', 'Vehicle VIN decoder', 'cars', go('#toolkit/vin')],
+    ['Tool', 'IBAN checker', 'bank accounts', go('#toolkit/iban')],
+    ['Tool', 'Name variants', 'transliteration, nicknames', go('#toolkit/names')],
+    ['Action', 'Keyboard shortcuts', 'help', () => DS.openShortcuts && DS.openShortcuts()],
     ['Action', 'Print case report', 'case', () => { location.hash = '#case'; setTimeout(click('#caseReport'), 150); }],
     ['Action', 'Add my own tool', 'my tools', click('#mineBtn')],
     ['Action', 'Show favourites', 'starred', click('#favBtn')],
@@ -100,4 +110,29 @@
   });
   $('#cmdBtn').onclick = open;
   DS.openPalette = open;
+  /* ---------- keyboard shortcuts ---------- */
+  const KEYS = [['Ctrl K / ⌘K', 'Command palette: jump anywhere or investigate'], ['/', 'Filter the directory'], ['?', 'Show these shortcuts'], ['G then H', 'Go to Home'], ['G then D', 'Go to Directory'], ['G then I', 'Go to Investigate'], ['G then V', 'Go to Viral'], ['G then T', 'Go to Toolkit'], ['G then C', 'Go to Case'], ['Esc', 'Close a dialog, or clear the filter'], ['Ctrl ;', 'Insert the time in case notes'], ['Arrow keys', 'Move a selected card on the link board (Shift for bigger steps)']];
+  const keys = $('#keysDlg');
+  function openKeys() {
+    keys.innerHTML = `<div class="dlg-head"><h2>Keyboard shortcuts</h2><button class="btn icon" data-close aria-label="Close">✕</button></div><div class="dlg-body"><table class="tbl"><tbody>${KEYS.map(([k, d]) => `<tr><td style="white-space:nowrap">${k.split(' / ').map((x) => x.split(' then ').map((y) => y.split(' ').map((z) => `<kbd>${esc(z)}</kbd>`).join(' ')).join(' then ')).join(' / ')}</td><td>${esc(d)}</td></tr>`).join('')}</tbody></table></div>`;
+    keys.showModal();
+  }
+  keys.addEventListener('click', (e) => { if (e.target === keys || e.target.closest('[data-close]')) keys.close(); });
+  DS.openShortcuts = openKeys;
+  const kl = $('#keysLink'); if (kl) kl.onclick = openKeys;
+  let gAt = 0;
+  document.addEventListener('keydown', (e) => {
+    const t = e.target, typing = t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
+    if (typing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
+    if (e.key === '?') { e.preventDefault(); openKeys(); return; }
+    if (e.key === 'g' || e.key === 'G') { gAt = Date.now(); return; }
+    if (Date.now() - gAt < 1200) {
+      const to = { h: 'home', d: 'directory', i: 'investigate', v: 'viral', t: 'toolkit', c: 'case' }[e.key.toLowerCase()];
+      if (to) { e.preventDefault(); location.hash = '#' + to; }
+      gAt = 0;
+    }
+  });
+  /* ---------- online / offline status ---------- */
+  const net = () => { const n = $('#netState'); if (n) n.textContent = navigator.onLine ? 'Private: no tracking' : 'Offline: built-in tools still work'; document.documentElement.classList.toggle('offline', !navigator.onLine); };
+  window.addEventListener('online', net); window.addEventListener('offline', net); net();
 })();

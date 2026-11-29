@@ -323,7 +323,7 @@
   window.DS_PREFS = { get: getPrefs, set(p) { store.set('prefs', p); applyPrefs(p); }, apply: applyPrefs, THEMES, DEFAULTS: PREF_DEFAULTS };
 
   /* ---------- load the app ---------- */
-  const SCRIPTS = ['app.js', 'live.js', 'investigate.js', 'viral.js', 'toolkit.js', 'tools2.js', 'shell.js', 'board.js', 'home.js', 'palette.js', 'mytools.js', 'points.js', 'customise.js', 'account.js'];
+  const SCRIPTS = ['app.js', 'live.js', 'investigate.js', 'viral.js', 'toolkit.js', 'tools2.js', 'tools3.js', 'shell.js', 'board.js', 'home.js', 'palette.js', 'mytools.js', 'points.js', 'customise.js', 'account.js'];
   const load = (src) => new Promise((res, rej) => {
     const s = document.createElement('script');
     s.src = src; s.onload = res; s.onerror = () => rej(new Error('Failed to load ' + src));
@@ -337,4 +337,8 @@
     .then(() => { if (run) { try { applyPrefs(getPrefs()); } catch (e) { /* ignore bad prefs */ } } })
     .then(() => (run ? SCRIPTS.reduce((p, s) => p.then(() => load(s)), Promise.resolve()) : null))
     .catch((e) => { document.body.insertAdjacentHTML('beforeend', `<p style="position:fixed;bottom:60px;left:16px;color:#ff6b81">${e.message}</p>`); });
+  // offline support: only on https (or localhost); network-first, so updates are never held back
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+  }
 })();

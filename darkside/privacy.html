@@ -70,6 +70,7 @@
       <tr><td><code>dsx.profiles</code>, <code>dsx.vault.*</code></td><td>Profiles you create: a name, a password check (never the password itself) and your data, encrypted with AES-256.</td><td>Until you delete the profile</td></tr>
       <tr><td><code>dsx.key.*</code></td><td>The key that unlocks your profile while you're signed in.</td><td>While signed in</td></tr>
       <tr><td><code>darkside.*</code></td><td>Guest memory: favourites, open folders, case notes and board, recent investigations, My Tools, points, look and settings. <strong>Only with the Memory option.</strong></td><td>Until you turn Memory off or clear it</td></tr>
+      <tr><td>Offline copy (Cache Storage)</td><td>A copy of this site's own files, so the built-in tools work without internet. It contains none of your data.</td><td>Replaced on each visit</td></tr>
       <tr><td><code>dsx.ann</code></td><td>Remembers that you closed an announcement.</td><td>Until a new announcement</td></tr>
       <tr><td><code>dsx.admin</code></td><td>Only on the site owner's own device: their encrypted owner access.</td><td>Until removed</td></tr>
     </tbody>
@@ -91,9 +92,11 @@
       <tr><td>GitHub API</td><td>Public GitHub profiles (and the profile picture)</td><td>Username</td></tr>
       <tr><td>mempool.space, PublicNode</td><td>Bitcoin and Ethereum wallet activity</td><td>Wallet address</td></tr>
       <tr><td>Wikipedia, GDELT</td><td>Encyclopedia and news results</td><td>Name or keyword</td></tr>
+      <tr><td>OpenStreetMap Overpass (<code>overpass-api.de</code>)</td><td>Nearby places (only when you press “Find places”)</td><td>Coordinates and radius</td></tr>
+      <tr><td>US NHTSA vPIC (<code>vpic.nhtsa.dot.gov</code>)</td><td>VIN decoder (only when you press “Decode”)</td><td>The VIN</td></tr>
     </tbody>
   </table>
-  <p>Each of these services has its own privacy policy and may log the request and your IP address, as any website does. To stop all of it, press <strong>Pause</strong> on the Live intelligence panel; your choice is remembered (with Memory or a profile). Phone numbers are analysed entirely on your device and are never sent.</p>
+  <p>Each of these services has its own privacy policy and may log the request and your IP address, as any website does. To stop all of it, press <strong>Pause</strong> on the Live intelligence panel; your choice is remembered (with Memory or a profile). Phone numbers, IBANs, links you inspect, QR codes, files you hash and photos you clean are all processed entirely on your device and never sent.</p>
   <h3>Other services</h3>
   <ul>
     <li><strong>Links to tools.</strong> The directory and searches link to other websites. When you open one, you're on that site and its own privacy policy and terms apply. Listing a site isn't an endorsement.</li>
@@ -146,7 +149,7 @@
   <p>If something is hard to use, please <a href="https://github.com/lewis82823-max/undertone/issues" rel="noopener noreferrer" target="_blank">tell us on GitHub</a>.</p>
 
   <h2 id="credits">Credits</h2>
-  <p>Inspired by <a href="https://osintframework.com/" rel="noopener noreferrer" target="_blank">OSINT Framework</a>. Fonts: IBM Plex Sans, IBM Plex Mono, IBM Plex Sans Condensed and Atkinson Hyperlegible, all under the SIL Open Font License (<a href="fonts/LICENSE.txt">licence</a>). Phone analysis: <a href="https://github.com/catamphetamine/libphonenumber-js" rel="noopener noreferrer" target="_blank">libphonenumber-js</a> (MIT licence, <a href="vendor/libphonenumber.LICENSE.txt">licence</a>). Password breach data: <a href="https://haveibeenpwned.com/" rel="noopener noreferrer" target="_blank">Have I Been Pwned</a>. All other trademarks belong to their owners.</p>
+  <p>Inspired by <a href="https://osintframework.com/" rel="noopener noreferrer" target="_blank">OSINT Framework</a>. Fonts: IBM Plex Sans, IBM Plex Mono, IBM Plex Sans Condensed and Atkinson Hyperlegible, all under the SIL Open Font License (<a href="fonts/LICENSE.txt">licence</a>). Phone analysis: <a href="https://github.com/catamphetamine/libphonenumber-js" rel="noopener noreferrer" target="_blank">libphonenumber-js</a> (MIT, <a href="vendor/libphonenumber.LICENSE.txt">licence</a>). QR decoding: <a href="https://github.com/cozmo/jsQR" rel="noopener noreferrer" target="_blank">jsQR</a> (Apache 2.0, <a href="vendor/jsqr.LICENSE.txt">licence</a>). Map data © OpenStreetMap contributors. Password breach data: <a href="https://haveibeenpwned.com/" rel="noopener noreferrer" target="_blank">Have I Been Pwned</a>. All other trademarks belong to their owners.</p>
 </main>
 </body>
 </html>

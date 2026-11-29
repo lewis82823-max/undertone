@@ -18,12 +18,14 @@ Also in this repo: **The Dark Side**, a free OSINT workstation, at https://lewis
 - **Directory**: 455 tools in 34 categories with descriptions, as a zoomable tree or a list, plus visitors' own **My Tools** and suggestions to the owner.
 - **Investigate**: paste any indicator to get **live intelligence** on the page, from free keyless public sources, plus grouped ready-made searches and pivots. Domains get DNS, RDAP registration, hosting, SPF/DMARC, subdomains from certificate logs and Wayback history. IPs get location, network owner, open ports and CVEs (Shodan InternetDB), RDAP and reverse DNS. Usernames get the GitHub profile; emails get the provider type and MX; wallets get BTC/ETH balances; names get Wikipedia and GDELT news; phone numbers get an offline libphonenumber analysis. Visitors can pause live lookups at any time.
 - **Viral**: trending boards, a trend tracker and a viral-post checker that decodes the real post time from X/TikTok/Instagram IDs.
-- **Toolkit** (18 tools, everything runs on the device):
-  - Search: dork builder, bulk investigate (up to 1,000 indicators, live resolve, CSV export), email & username guesser, lookalike domains (typosquatting variants checked live).
-  - Images & media: photo EXIF & GPS, error level analysis, video frame extractor, document metadata (PDF, Word, Excel, PowerPoint, OpenDocument).
-  - Place & time: coordinates, sun & shadow chronolocation, time & ID decoder.
-  - Messages & data: email header analyser, phone number analyser, IOC extractor, decode & hash, leaked password check.
-- **Case**: targets, a drag-and-drop **link board** (automatic and labelled manual links, PNG export), notes, Markdown export and a **printable report**.
+- **Toolkit** (27 tools, files never leave the device):
+  - Search: dork builder, bulk investigate (up to 1,000 indicators, live resolve, CSV export), email & username guesser, name variants (transliteration systems, nicknames, formats), link inspector (homograph/punycode, decoy `@`, brand-in-subdomain, hidden redirects, tracking removal), lookalike domains (typosquatting variants checked live).
+  - Images & media: photo EXIF & GPS, error level analysis, video frame extractor, document metadata (PDF, Word, Excel, PowerPoint, OpenDocument), QR code decoder (quishing check), photo cleaner (strip metadata).
+  - Place & time: coordinates, sun & shadow chronolocation, nearby places (OpenStreetMap Overpass), time & ID decoder.
+  - Files & messages: file hasher (MD5/SHA-1/SHA-256, disguised-file detection, malware database links), text compare (word/line diff), email header analyser, IOC extractor, decode & hash, leaked password check.
+  - Identifiers: phone number analyser, vehicle VIN decoder (check digit offline plus NHTSA live), IBAN checker (mod-97, country length, bank code).
+- **Case**: targets, a drag-and-drop **link board** (automatic and labelled manual links, PNG export), a dated **timeline** (viral-post times can be added in one click), notes, Markdown export and a **printable report**.
+- **Works offline** after the first visit (a network-first service worker caches only the site's own files), with keyboard shortcuts (`?` for the list, `G` then a letter to jump between sections).
 - **Points & ranks**, **Customise** (themes, text size, legible font, high contrast, density, calm mode, start page, tabs), **cookie consent** and **encrypted on-device profiles**.
 - **Rules & quality**: privacy policy (including every live-data source), terms and accessibility statement (`darkside/privacy.html`); self-hosted fonts; a Content Security Policy; every page, tool and dialog passes an axe-core WCAG 2.2 AA audit.
 - **Owner Console** (`darkside/admin.html`, owner only): announcements, maintenance mode, site name/SEO/footer, feature switches, accent colours, a directory editor, visitor suggestions, version history with undo, and deploy status. Access is protected by a fine-grained GitHub token belonging to the repository owner (Contents: read and write, Issues: read and write, Actions: read). The token is stored only on the owner's device, encrypted with the admin password.
