@@ -16,7 +16,7 @@ hkdf = "0.12"
 hmac = "0.12"
 libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem768", "mlkem1024"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
-rusqlite = { version = "0.43", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.40", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
 sha2 = "0.10"
 subtle = "2.6"
 thiserror = "2"

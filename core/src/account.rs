@@ -190,6 +190,12 @@ impl PublicIdentity {
         Ok(Self { account, signing, dh })
     }
 
+    /// Verifies a signature this identity made with [`Account::sign`] under the
+    /// same `context` (strict Ed25519). Used by servers to check mailbox access.
+    pub fn verify(&self, context: &[u8], message: &[u8], signature: &Signature) -> Result<(), Error> {
+        verify_domain(self, context, message, signature)
+    }
+
     /// This party's 30-digit half of a safety number.
     fn fingerprint_digits(&self) -> [u8; 30] {
         let mut h = Sha512::new();

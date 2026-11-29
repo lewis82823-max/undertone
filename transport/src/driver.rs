@@ -1,0 +1,265 @@
+//! The running transport: a send loop and a fetch loop over an
+//! [`AnonymousNetwork`].
+//!
+//! Rules both loops follow:
+//! * **Nothing is sent unless the network is ready** (Tor bootstrapped) and the app
+//!   is in the foreground. Otherwise the tick passes silently and real messages
+//!   stay queued in memory.
+//! * **Ticks are on an absolute Poisson schedule** (`next = previous + random delay`),
+//!   so nothing the loop does, such as writing or opening a stream, shifts later ticks.
+//! * **Every tick does the same work**: take one ready-made cell and write it. Cover
+//!   is built by a separate background task, never on the send path. (An earlier
+//!   version rebuilt cover right after each cover tick. That made the gap *after*
+//!   a real message shorter, and the integration test now checks for exactly that.)
+//! * **Every fetch has the same shape**: one FETCH cell out, exactly
+//!   [`FETCH_BATCH`] cells back, one ACK cell out, whatever the mailbox held.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rand_core::{OsRng, RngCore};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
+use undertone_core::account::{Account, AccountNumber};
+use undertone_core::sealed_sender::{ENVELOPE_LEN, VerifiedRecipient};
+
+use crate::TransportError;
+use crate::cell::{CELL_LEN, ClientCell, FETCH_BATCH, FETCH_CONTEXT, ServerCell, fetch_message};
+use crate::network::{AnonymousNetwork, Purpose, ServerStream};
+use crate::shaper::{CoverFactory, Outgoing, Shaper, Tick, TrafficProfile};
+
+/// An envelope fetched from our mailbox. Open it with `sealed_sender::open`,
+/// then drop it silently if `shaper::is_cover` says so.
+pub struct Delivered {
+    /// Server id (already acknowledged).
+    pub id: u64,
+    /// The envelope.
+    pub envelope: Box<[u8; ENVELOPE_LEN]>,
+}
+
+impl core::fmt::Debug for Delivered {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Delivered(..)")
+    }
+}
+
+struct Shared<N: AnonymousNetwork> {
+    network: Arc<N>,
+    account: Arc<Account>,
+    shaper: Mutex<Shaper>,
+    factory: Mutex<CoverFactory>,
+    suspended: AtomicBool,
+    stopped: AtomicBool,
+    cover_needed: tokio::sync::Notify,
+}
+
+/// Handle to the running transport.
+pub struct Transport<N: AnonymousNetwork + 'static> {
+    shared: Arc<Shared<N>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl<N: AnonymousNetwork + 'static> Transport<N> {
+    /// Starts the send and fetch loops on the current Tokio runtime.
+    /// Returns the handle and the stream of fetched envelopes.
+    pub fn start(
+        network: Arc<N>,
+        account: Arc<Account>,
+        contacts: Vec<VerifiedRecipient>,
+        profile: TrafficProfile,
+        max_queue: usize,
+    ) -> Result<(Self, mpsc::Receiver<Delivered>), TransportError> {
+        let factory = CoverFactory::new(&mut OsRng, account.clone(), contacts)?;
+        let mut shaper = Shaper::new(profile, max_queue);
+        shaper.refill(&mut OsRng, &factory)?;
+        let shared = Arc::new(Shared {
+            network,
+            account,
+            shaper: Mutex::new(shaper),
+            factory: Mutex::new(factory),
+            suspended: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            cover_needed: tokio::sync::Notify::new(),
+        });
+        let (tx, rx) = mpsc::channel(64);
+        tokio::spawn(cover_loop(shared.clone()));
+        tokio::spawn(send_loop(shared.clone()));
+        tokio::spawn(fetch_loop(shared.clone(), tx));
+        Ok((Self { shared }, rx))
+    }
+
+    /// Queues a sealed envelope for the next send tick. Never sends directly.
+    pub fn send(&self, mailbox: AccountNumber, envelope: Vec<u8>) -> Result<(), TransportError> {
+        let envelope: Box<[u8; ENVELOPE_LEN]> = Box::new(envelope.try_into().map_err(|_| TransportError::Malformed)?);
+        lock(&self.shared.shaper).enqueue(Outgoing { mailbox, envelope })
+    }
+
+    /// Real messages still waiting to go out.
+    pub fn queued(&self) -> usize {
+        lock(&self.shared.shaper).queued()
+    }
+
+    /// Updates who cover traffic may go to.
+    pub fn set_contacts(&self, contacts: Vec<VerifiedRecipient>) {
+        lock(&self.shared.factory).set_contacts(contacts);
+        lock(&self.shared.shaper).clear_pool();
+        self.shared.cover_needed.notify_one();
+    }
+
+    /// App went to the background: stop all sending and fetching at once and put
+    /// Tor to sleep. (On iOS the OS would freeze the sockets anyway.)
+    pub fn on_background(&self) {
+        self.shared.suspended.store(true, Ordering::SeqCst);
+        self.shared.network.suspend();
+    }
+
+    /// App is back in the foreground.
+    pub fn on_foreground(&self) {
+        self.shared.network.resume();
+        self.shared.suspended.store(false, Ordering::SeqCst);
+    }
+
+    /// Changes the traffic profile (on app-state changes only).
+    pub fn set_profile(&self, p: TrafficProfile) {
+        lock(&self.shared.shaper).set_profile(p);
+    }
+
+    /// Stops both loops.
+    pub fn shutdown(&self) {
+        self.shared.stopped.store(true, Ordering::SeqCst);
+        self.shared.cover_needed.notify_one();
+    }
+}
+
+impl<N: AnonymousNetwork + 'static> Drop for Transport<N> {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn may_send<N: AnonymousNetwork>(s: &Shared<N>) -> bool {
+    !s.suspended.load(Ordering::SeqCst) && s.network.is_ready()
+}
+
+async fn write_cell(
+    streams: &mut HashMap<Purpose, Box<dyn ServerStream>>,
+    network: &dyn AnonymousNetwork,
+    purpose: Purpose,
+    cell: &[u8; CELL_LEN],
+) -> Result<(), TransportError> {
+    if !streams.contains_key(&purpose) {
+        let s = network.open(purpose).await?;
+        streams.insert(purpose, s);
+    }
+    let s = streams.get_mut(&purpose).ok_or(TransportError::NotConnected)?;
+    s.write_all(cell).await.map_err(|_| TransportError::NotConnected)?;
+    s.flush().await.map_err(|_| TransportError::NotConnected)
+}
+
+/// Keeps the cover pool full, off the send path. Sealing runs on a blocking
+/// thread so it never delays the async send loop.
+async fn cover_loop<N: AnonymousNetwork + 'static>(s: Arc<Shared<N>>) {
+    while !s.stopped.load(Ordering::SeqCst) {
+        let needs = lock(&s.shaper).needs_cover();
+        if !needs {
+            s.cover_needed.notified().await;
+            continue;
+        }
+        let weights = lock(&s.shaper).weights();
+        let s2 = s.clone();
+        let built = tokio::task::spawn_blocking(move || lock(&s2.factory).build(&mut OsRng, &weights)).await;
+        if let Ok(Ok(cell)) = built {
+            lock(&s.shaper).push_cover(cell);
+        } else {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+}
+
+async fn send_loop<N: AnonymousNetwork>(s: Arc<Shared<N>>) {
+    let mut streams: HashMap<Purpose, Box<dyn ServerStream>> = HashMap::new();
+    let mut next = tokio::time::Instant::now();
+    while !s.stopped.load(Ordering::SeqCst) {
+        next += lock(&s.shaper).next_send_delay(&mut OsRng);
+        tokio::time::sleep_until(next).await;
+        if !may_send(&s) {
+            streams.clear(); // nothing leaves; drop any stream we had
+            // Don't build up a backlog of missed ticks while paused.
+            next = tokio::time::Instant::now();
+            continue;
+        }
+        let tick = match lock(&s.shaper).take_tick() {
+            Ok(Some(t)) => t,
+            _ => continue,
+        };
+        if matches!(tick, Tick::Cover(..)) {
+            s.cover_needed.notify_one();
+        }
+        let purpose = tick.purpose();
+        if write_cell(&mut streams, s.network.as_ref(), purpose, tick.cell()).await.is_err() {
+            streams.remove(&purpose);
+            if let Tick::Real(out, _) = tick {
+                lock(&s.shaper).requeue_front(out);
+            }
+        }
+    }
+}
+
+fn hours_since_epoch() -> u32 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| u32::try_from(d.as_secs() / 3600).unwrap_or(u32::MAX))
+        .unwrap_or(0)
+}
+
+async fn fetch_once<N: AnonymousNetwork>(
+    s: &Shared<N>,
+    stream: &mut Option<Box<dyn ServerStream>>,
+    tx: &mpsc::Sender<Delivered>,
+) -> Result<(), TransportError> {
+    if stream.is_none() {
+        *stream = Some(s.network.open(Purpose::Fetch).await?);
+    }
+    let st = stream.as_mut().ok_or(TransportError::NotConnected)?;
+    let mailbox = s.account.number();
+    let window = hours_since_epoch();
+    let mut nonce = [0u8; 32];
+    OsRng.fill_bytes(&mut nonce);
+    let signature = s.account.sign(FETCH_CONTEXT, &fetch_message(mailbox, window, &nonce)).to_bytes();
+    let cell = ClientCell::Fetch { mailbox, window, nonce, signature }.encode()?;
+    st.write_all(cell.as_slice()).await.map_err(|_| TransportError::NotConnected)?;
+    st.flush().await.map_err(|_| TransportError::NotConnected)?;
+    let mut ids = Vec::new();
+    let mut buf = vec![0u8; CELL_LEN];
+    for _ in 0..FETCH_BATCH {
+        st.read_exact(&mut buf).await.map_err(|_| TransportError::NotConnected)?;
+        if let ServerCell::Deliver { id, envelope } = ServerCell::decode(&buf)? {
+            tx.send(Delivered { id, envelope }).await.map_err(|_| TransportError::NotConnected)?;
+            ids.push(id);
+        }
+    }
+    // Always one ACK cell, even when empty, so every fetch looks the same.
+    let ack = ClientCell::Ack { mailbox, ids }.encode()?;
+    st.write_all(ack.as_slice()).await.map_err(|_| TransportError::NotConnected)?;
+    st.flush().await.map_err(|_| TransportError::NotConnected)
+}
+
+async fn fetch_loop<N: AnonymousNetwork>(s: Arc<Shared<N>>, tx: mpsc::Sender<Delivered>) {
+    let mut stream: Option<Box<dyn ServerStream>> = None;
+    while !s.stopped.load(Ordering::SeqCst) {
+        let delay = lock(&s.shaper).next_fetch_delay(&mut OsRng);
+        tokio::time::sleep(delay).await;
+        if !may_send(&s) {
+            stream = None;
+            continue;
+        }
+        if fetch_once(&s, &mut stream, &tx).await.is_err() {
+            stream = None;
+        }
+    }
+}
