@@ -28,7 +28,7 @@ use undertone_core::account::{Account, AccountNumber};
 use undertone_core::sealed_sender::{ENVELOPE_LEN, VerifiedRecipient};
 
 use crate::TransportError;
-use crate::cell::{CELL_LEN, ClientCell, FETCH_BATCH, FETCH_CONTEXT, ServerCell, fetch_message};
+use crate::cell::{CELL_LEN, ClientCell, FETCH_BATCH, FETCH_CONTEXT, REGISTER_CONTEXT, ServerCell, fetch_message};
 use crate::network::{AnonymousNetwork, Purpose, ServerStream};
 use crate::shaper::{CoverFactory, Outgoing, Shaper, Tick, TrafficProfile};
 
@@ -229,7 +229,14 @@ async fn fetch_once<N: AnonymousNetwork>(
     tx: &mpsc::Sender<Delivered>,
 ) -> Result<(), TransportError> {
     if stream.is_none() {
-        *stream = Some(s.network.open(Purpose::Fetch).await?);
+        let mut st = s.network.open(Purpose::Fetch).await?;
+        // The server keeps registrations in RAM only (lost on restart), so claim
+        // our mailbox on every new fetch stream. Same fixed-size cell as always.
+        let identity = s.account.public_identity().to_bytes();
+        let signature = s.account.sign(REGISTER_CONTEXT, &identity).to_bytes();
+        let reg = ClientCell::Register { identity, signature }.encode()?;
+        st.write_all(reg.as_slice()).await.map_err(|_| TransportError::NotConnected)?;
+        *stream = Some(st);
     }
     let st = stream.as_mut().ok_or(TransportError::NotConnected)?;
     let mailbox = s.account.number();

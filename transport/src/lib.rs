@@ -19,6 +19,7 @@ pub mod cell;
 pub mod driver;
 pub mod network;
 pub mod shaper;
+#[cfg(feature = "tor")]
 pub mod tor;
 
 use thiserror::Error;

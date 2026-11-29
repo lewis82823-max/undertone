@@ -9,6 +9,7 @@
 //!   PUT    0x01 ‖ mailbox u64 ‖ envelope (3,273 B)          ‖ zero padding
 //!   FETCH  0x02 ‖ mailbox u64 ‖ window u32 ‖ nonce 32 ‖ sig 64 ‖ zero padding
 //!   ACK    0x03 ‖ mailbox u64 ‖ count u8 ‖ ids u64 × count  ‖ zero padding
+//!   REGISTER 0x04 ‖ public identity (72 B) ‖ sig 64         ‖ zero padding
 //! server → client
 //!   DELIVER 0x81 ‖ id u64 ‖ envelope                        ‖ zero padding
 //!   FILLER  0x83                                            ‖ zero padding
@@ -34,11 +35,26 @@ pub const FETCH_BATCH: usize = 4;
 /// Signature context for FETCH requests.
 pub const FETCH_CONTEXT: &[u8] = b"undertone/v1/fetch";
 
-const T_PUT: u8 = 0x01;
-const T_FETCH: u8 = 0x02;
-const T_ACK: u8 = 0x03;
-const T_DELIVER: u8 = 0x81;
-const T_FILLER: u8 = 0x83;
+/// Wire type byte of each cell kind (shared with the server).
+pub mod kind {
+    /// Client → server: store an envelope.
+    pub const PUT: u8 = 0x01;
+    /// Client → server: fetch our mailbox.
+    pub const FETCH: u8 = 0x02;
+    /// Client → server: acknowledge deliveries.
+    pub const ACK: u8 = 0x03;
+    /// Client → server: claim a mailbox for an identity.
+    pub const REGISTER: u8 = 0x04;
+    /// Server → client: one envelope.
+    pub const DELIVER: u8 = 0x81;
+    /// Server → client: nothing.
+    pub const FILLER: u8 = 0x83;
+}
+use kind::{ACK as T_ACK, DELIVER as T_DELIVER, FETCH as T_FETCH, FILLER as T_FILLER, PUT as T_PUT, REGISTER as T_REGISTER};
+/// Signature context for REGISTER requests.
+pub const REGISTER_CONTEXT: &[u8] = b"undertone/v1/register";
+/// Offset of the envelope inside PUT and DELIVER cells.
+pub const ENVELOPE_OFFSET: usize = 1 + 8;
 
 /// A cell sent by the client.
 #[derive(Clone, PartialEq, Eq)]
@@ -61,6 +77,14 @@ pub enum ClientCell {
         /// Ed25519 signature by the mailbox owner over mailbox ‖ window ‖ nonce.
         signature: [u8; 64],
     },
+    /// Claim our mailbox (account number) for our identity. Sent on the fetch
+    /// stream; the server keeps registrations in RAM only, so clients re-send it.
+    Register {
+        /// Our public identity (account number + keys), 72 bytes.
+        identity: [u8; undertone_core::account::PublicIdentity::LEN],
+        /// Ed25519 signature over the identity, context [`REGISTER_CONTEXT`].
+        signature: [u8; 64],
+    },
     /// Delete delivered envelopes (the server wipes them).
     Ack {
         /// Our mailbox.
@@ -76,6 +100,7 @@ impl core::fmt::Debug for ClientCell {
             Self::Put { .. } => "ClientCell::Put(..)",
             Self::Fetch { .. } => "ClientCell::Fetch(..)",
             Self::Ack { .. } => "ClientCell::Ack(..)",
+            Self::Register { .. } => "ClientCell::Register(..)",
         })
     }
 }
@@ -174,6 +199,11 @@ impl ClientCell {
                 v.extend_from_slice(nonce);
                 v.extend_from_slice(signature);
             }
+            Self::Register { identity, signature } => {
+                v.push(T_REGISTER);
+                v.extend_from_slice(identity);
+                v.extend_from_slice(signature);
+            }
             Self::Ack { mailbox, ids } => {
                 if ids.len() > MAX_ACK_IDS {
                     return Err(TransportError::Malformed);
@@ -200,6 +230,7 @@ impl ClientCell {
                 nonce: r.arr::<32>()?,
                 signature: r.arr::<64>()?,
             },
+            T_REGISTER => Self::Register { identity: r.arr()?, signature: r.arr::<64>()? },
             T_ACK => {
                 let mailbox = mailbox(&mut r)?;
                 let n = usize::from(r.u8()?);
@@ -262,6 +293,7 @@ mod tests {
             ClientCell::Put { mailbox: acct(42), envelope: Box::new([7u8; ENVELOPE_LEN]) },
             ClientCell::Fetch { mailbox: acct(1), window: 9, nonce: [3; 32], signature: [4; 64] },
             ClientCell::Ack { mailbox: acct(1), ids: (0..16).collect() },
+            ClientCell::Register { identity: [5; 72], signature: [6; 64] },
         ];
         for c in cells {
             let b = c.encode().unwrap();

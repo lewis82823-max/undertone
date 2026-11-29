@@ -103,6 +103,7 @@ impl RecordingServer {
                                     }
                                 }
                             }
+                            Ok(ClientCell::Register { .. }) => {}
                             Ok(ClientCell::Ack { mailbox, ids: acked }) => {
                                 if let Some(q) = mailboxes.lock().unwrap().get_mut(&mailbox) {
                                     q.retain(|(id, _)| !acked.contains(id));
