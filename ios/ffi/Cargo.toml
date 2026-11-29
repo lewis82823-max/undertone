@@ -51,3 +51,8 @@ strip = "symbols"
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# sysinfo 0.38.x (required by Arti 0.48) doesn't compile for iOS. Patched copy:
+# one function returns None on iOS. See vendor/sysinfo/UNDERTONE-PATCH.md.
+[patch.crates-io]
+sysinfo = { path = "../vendor/sysinfo" }
