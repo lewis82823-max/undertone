@@ -52,7 +52,9 @@ jobs:
       - name: Test and build the relay
         working-directory: server
         run: |
-          cargo test --release
+          # Debug build for tests: the memory-inspection flag the black-box tests
+          # need is compiled out of release builds on purpose.
+          cargo test
           cargo build --release
           mkdir -p ../out
           cp target/release/undertone-server ../out/undertone-server-x86_64-el9
