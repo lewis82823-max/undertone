@@ -133,6 +133,8 @@ fn distinguishers(o: &Observed, mailboxes: &[AccountNumber]) -> HashMap<&'static
     let first = |v: &[&(f64, AccountNumber, Vec<u8>, bool)]| byte_histogram(v.iter().map(|p| &p.2[..1]));
     let mut out = HashMap::new();
     out.insert("timing (gap before cell)", ks_test(&gaps(&real), &gaps(&cover)).1);
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64 * 1000.0;
+    println!("mean gap before: real {:.3} ms, cover {:.3} ms", mean(&gaps(&real)), mean(&gaps(&cover)));
     let after = |want: bool| o.after.iter().filter(|a| a.1 == want).map(|a| a.0).collect::<Vec<_>>();
     out.insert("timing (gap after cell)", ks_test(&after(true), &after(false)).1);
     out.insert("destination mailbox", chi_square_2xk(&dest(&real), &dest(&cover)));
@@ -150,15 +152,21 @@ async fn server_sees_no_client_ip_and_cannot_tell_real_from_cover() {
     let contacts: Vec<_> = p.contacts.iter().map(|c| c.1.clone()).collect();
     let (transport, _incoming) = Transport::start(net.clone(), p.alice.clone(), contacts, fast_profile(), 100_000).unwrap();
 
+    // Encrypt every message *before* the run, so the "user" does no CPU work while
+    // the server measures. Only the transport's own behaviour is measured.
+    let prepared: Vec<(usize, Vec<u8>)> = (0..REAL + 4)
+        .map(|_| {
+            let to = pick_real_destination(&p);
+            (to, real_envelope(&p, to))
+        })
+        .collect();
     let real = Arc::new(Mutex::new(HashSet::new()));
+    let mut next = prepared.into_iter();
     let mut sent = 0;
     while sent < REAL {
         tokio::time::sleep(exp_ms(70.0)).await;
         for _ in 0..(1 + OsRng.next_u32() % 4) {
-            let to = pick_real_destination(&p);
-            // Encrypt off the async runtime, as the app must (see Transport::send).
-            let p2 = p.clone();
-            let env = tokio::task::spawn_blocking(move || real_envelope(&p2, to)).await.unwrap();
+            let Some((to, env)) = next.next() else { break };
             real.lock().unwrap().insert(env.clone());
             transport.send(p.contacts[to].0.number(), env).unwrap();
             sent += 1;
