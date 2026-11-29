@@ -29,7 +29,11 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    container: oraclelinux:9
+    container:
+      image: oraclelinux:9
+      # The relay refuses to start unless it can lock its memory (mlockall), and the
+      # black-box tests read its memory through /proc. Docker allows neither by default.
+      options: --cap-add=IPC_LOCK --cap-add=SYS_PTRACE --ulimit memlock=-1:-1
     timeout-minutes: 60
     steps:
       - name: Build tools
