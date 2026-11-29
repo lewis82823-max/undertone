@@ -1,0 +1,18 @@
+/home/user/undertone/bot/target/debug/deps/nix-b5248e263b9dba69.d: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/macros.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/errno.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/fcntl.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/mod.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/signal.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/sysinfo.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/time.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/unistd.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/mman.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/prctl.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/resource.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/wait.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/spawn.rs
+
+/home/user/undertone/bot/target/debug/deps/libnix-b5248e263b9dba69.rmeta: /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/lib.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/macros.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/errno.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/fcntl.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/mod.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/signal.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/sysinfo.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/time.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/unistd.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/mman.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/prctl.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/resource.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/wait.rs /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/spawn.rs
+
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/lib.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/macros.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/errno.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/fcntl.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/mod.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/signal.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/sysinfo.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/time.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/unistd.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/mman.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/prctl.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/resource.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/sys/wait.rs:
+/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/nix-0.32.0/src/spawn.rs:

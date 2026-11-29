@@ -27,6 +27,8 @@ final class AppModel: ObservableObject {
     /// Result of the last owner check, in words (for the setup screen).
     @Published private(set) var ownerCheckMessage: String?
     @Published private(set) var checks: [SecurityCheck] = []
+    @Published private(set) var botResult: String?
+    @Published private(set) var botTesting = false
     @Published var busy = false
     @Published var errorText: String?
 
@@ -267,6 +269,42 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Sends "ping" to the test bot (adding it as a contact the first time) and
+    /// waits up to 90 s for its reply. Proves the whole path end to end.
+    func testBot(number: String) async {
+        guard let e = engine, !botTesting else { return }
+        let digits = number.filter(\.isNumber)
+        guard digits.count == 16 else { botResult = "Enter the bot's 16-digit number first."; return }
+        botTesting = true
+        botResult = "Sending a test message over Tor…"
+        let started = Date()
+        let outcome: Result<Void, Error> = await Task.detached(priority: .userInitiated) { () async -> Result<Void, Error> in
+            do {
+                let existing = try e.contacts().first { $0.accountNumber.filter(\.isNumber) == digits }
+                let account = try existing?.accountNumber ?? e.addContactByNumber(accountNumber: digits, name: "Test bot").accountNumber
+                let before = try e.messages(accountNumber: account).filter { !$0.outgoing }.count
+                try e.sendMessage(accountNumber: account, text: Data("ping".utf8))
+                for _ in 0..<90 {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                    if try e.messages(accountNumber: account).filter({ !$0.outgoing }).count > before { return .success(()) }
+                }
+                return .failure(BotTimeout())
+            } catch {
+                return .failure(error)
+            }
+        }.value
+        botTesting = false
+        reloadContacts()
+        switch outcome {
+        case .success:
+            botResult = "✓ The bot replied in \(Int(Date().timeIntervalSince(started))) s. Encryption, Tor, your relay and the key directory all work."
+        case .failure(let err) where err is BotTimeout:
+            botResult = "✗ No reply within 90 s. Check the bot is running on the server (systemctl is-active undertone-bot)."
+        case .failure(let err):
+            botResult = "✗ " + Self.describe(err)
+        }
+    }
+
     /// The engine's checks plus the ones only iOS can answer.
     func runSecurityCheck() async {
         guard let e = engine else { return }
@@ -378,3 +416,5 @@ private final class Listener: EventListener, @unchecked Sendable {
         Task { @MainActor [weak model] in model?.torStatus(ready: ready, progress: progress) }
     }
 }
+
+private struct BotTimeout: Error {}

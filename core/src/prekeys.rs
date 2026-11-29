@@ -81,6 +81,15 @@ impl SignedPreKey {
     pub fn id(&self) -> u32 {
         self.id
     }
+    /// Private form for saving (`id ‖ secret ‖ signature`), wiped on drop.
+    /// Treat as secret.
+    pub fn to_secret_bytes(&self) -> Zeroizing<Vec<u8>> {
+        self.to_bytes()
+    }
+    /// Inverse of [`SignedPreKey::to_secret_bytes`].
+    pub fn from_secret_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Self::from_bytes(bytes)
+    }
     /// The part to publish.
     pub fn public(&self) -> SignedPreKeyPublic {
         SignedPreKeyPublic { id: self.id, key: X25519Public::from(&self.secret), signature: self.signature }
@@ -179,6 +188,14 @@ impl KemPreKey {
     /// Whether this is the reusable last-resort key.
     pub fn is_last_resort(&self) -> bool {
         self.last_resort
+    }
+    /// Private form for saving, wiped on drop. Treat as secret.
+    pub fn to_secret_bytes(&self) -> Zeroizing<Vec<u8>> {
+        self.to_bytes()
+    }
+    /// Inverse of [`KemPreKey::to_secret_bytes`].
+    pub fn from_secret_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        Self::from_bytes(bytes)
     }
     /// The part to publish.
     pub fn public(&self) -> KemPreKeyPublic {

@@ -40,6 +40,7 @@ struct OwnerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmErase = false
     @State private var checking = false
+    @AppStorage("botNumber") private var botNumber = ""
 
     var body: some View {
         NavigationStack {
@@ -80,6 +81,21 @@ struct OwnerView: View {
                     Text("Your relay")
                 } footer: {
                     Text("Totals only. The relay never knows who sent a message, who talks to whom, anyone's IP address or any message content, so it can't show them, even to you.")
+                }
+                Section {
+                    TextField("Bot's 16-digit number", text: $botNumber)
+                        .keyboardType(.numberPad).font(.system(.body, design: .monospaced)).sensitiveInput()
+                    Button(model.botTesting ? "Testing…" : "Send test message") {
+                        Task { await model.testBot(number: botNumber) }
+                    }
+                    .disabled(model.botTesting)
+                    if let r = model.botResult {
+                        Text(r).font(.footnote).foregroundStyle(r.hasPrefix("✓") ? Theme.ok : (r.hasPrefix("✗") ? Theme.warn : Theme.muted))
+                    }
+                } header: {
+                    Text("Test bot")
+                } footer: {
+                    Text("Sends \"ping\" to the bot running next to your relay and times the reply. The bot can read what it's sent, so it only ever gets test messages.")
                 }
                 if let e = model.errorText { Text(e).foregroundStyle(Theme.warn) }
             }

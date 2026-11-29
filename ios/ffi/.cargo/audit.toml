@@ -2,6 +2,12 @@
 # Re-review when Arti or these crates update. Never add an entry without a reason.
 [advisories]
 ignore = [
+    # curve25519-dalek 4.1.3: the bug is only in the AVX-512 backend, which 4.x
+    # selects only when built with a nightly compiler (on x86_64). Every
+    # Undertone build (local, CI relay, CI iOS) uses stable Rust, and iOS is
+    # aarch64. Worst case per the advisory: a valid signature rejected. Upgrade
+    # when ed25519-dalek/x25519-dalek move to curve25519-dalek 5.1.
+    "RUSTSEC-2026-0620",
   # libsqlite3-sys / SQLite crafted -wal memory exposure. Upgrading does not fix
   # it (0.39's bundled SQLCipher is still affected) and Arti 0.48 pins
   # rusqlite < 0.41. Mitigated in undertone_core: no WAL, and stray -wal/-shm

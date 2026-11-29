@@ -17,6 +17,7 @@ on:
       - "server/**"
       - "core/**"
       - "transport/**"
+      - "bot/**"
       - ".github/workflows/build-relay.yml"
 
 permissions:
@@ -63,6 +64,16 @@ jobs:
           cat undertone-server-x86_64-el9.sha256
           ldd undertone-server-x86_64-el9 || true
 
+      - name: Test and build the test bot
+        working-directory: bot
+        run: |
+          cargo test
+          cargo build --release
+          cp target/release/undertone-bot ../out/undertone-bot-x86_64-el9
+          cd ../out
+          sha256sum undertone-bot-x86_64-el9 > undertone-bot-x86_64-el9.sha256
+          cat undertone-bot-x86_64-el9.sha256
+
       - name: Upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -95,6 +106,8 @@ jobs:
           else
             gh release create relay-latest -R "$REPO" --prerelease --title "Relay (latest build)" --notes "$notes" --target "$SHA"
           fi
-          gh release upload relay-latest -R "$REPO" --clobber out/undertone-server-x86_64-el9 out/undertone-server-x86_64-el9.sha256
+          gh release upload relay-latest -R "$REPO" --clobber out/undertone-server-x86_64-el9 out/undertone-server-x86_64-el9.sha256 \
+            out/undertone-bot-x86_64-el9 out/undertone-bot-x86_64-el9.sha256
           echo "### Relay published" >> "$GITHUB_STEP_SUMMARY"
           echo "\`$(cat out/undertone-server-x86_64-el9.sha256)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$(cat out/undertone-bot-x86_64-el9.sha256)\`" >> "$GITHUB_STEP_SUMMARY"
