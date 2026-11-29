@@ -434,7 +434,7 @@ impl Account {
         out.extend_from_slice(&self.number.to_bytes());
         out.extend_from_slice(self.signing.as_bytes());
         out.extend_from_slice(self.dh.as_bytes());
-        out.extend_from_slice(self.kem.seed());
+        out.extend_from_slice(self.kem.seed().as_slice());
         out
     }
 
@@ -463,8 +463,7 @@ impl Account {
             return Err(Error::InvalidKey);
         }
 
-        let mut kem_seed = Zeroizing::new([0u8; 64]);
-        kem_seed.copy_from_slice(kem);
+        let kem_seed = crate::secret::SecretBox::<64>::from_slice(kem)?;
         Ok(Self { number, signing, dh, kem: mlkem768::KeyPair::from_seed(kem_seed) })
     }
 }

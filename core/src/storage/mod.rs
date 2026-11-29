@@ -80,70 +80,13 @@ fn db_name(generation: u64) -> String {
     format!("undertone.{generation}.db")
 }
 
-/// A 32-byte key in a single heap allocation, wiped on drop. Moving it moves
-/// only the pointer, so the key bytes are never copied around the stack.
-pub struct SecretKey(Box<[u8; 32]>);
-
-impl SecretKey {
-    /// An all-zero key, to be filled in.
-    pub(crate) fn zeroed() -> Self {
-        Self(Box::new([0u8; 32]))
-    }
-    /// Copies `bytes` into a new heap key.
-    pub fn from_slice(bytes: &[u8]) -> Result<Self, Error> {
-        let mut k = Self::zeroed();
-        if bytes.len() != 32 {
-            return Err(Error::Malformed);
-        }
-        k.0.copy_from_slice(bytes);
-        Ok(k)
-    }
-}
-
-impl core::ops::Deref for SecretKey {
-    type Target = [u8; 32];
-    fn deref(&self) -> &[u8; 32] {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for SecretKey {
-    fn deref_mut(&mut self) -> &mut [u8; 32] {
-        &mut self.0
-    }
-}
-
-impl Clone for SecretKey {
-    fn clone(&self) -> Self {
-        let mut k = Self::zeroed();
-        k.0.copy_from_slice(self.0.as_slice());
-        k
-    }
-}
-
-impl Zeroize for SecretKey {
-    fn zeroize(&mut self) {
-        self.0.zeroize();
-    }
-}
-
-impl Drop for SecretKey {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
-}
-
-impl zeroize::ZeroizeOnDrop for SecretKey {}
-
-impl core::fmt::Debug for SecretKey {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("SecretKey(<redacted>)")
-    }
-}
+/// A 32-byte key in a single heap allocation, wiped on drop (see [`crate::secret`]).
+pub type SecretKey = crate::secret::SecretBox<32>;
 
 pub(crate) fn new_secret_key() -> SecretKey {
     SecretKey::zeroed()
 }
+
 
 fn st<T>(r: rusqlite::Result<T>) -> Result<T, Error> {
     r.map_err(|_| Error::Storage)

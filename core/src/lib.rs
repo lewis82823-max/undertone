@@ -30,6 +30,7 @@ pub mod pqxdh;
 pub mod prekeys;
 mod ratchet;
 pub mod sealed_sender;
+pub mod secret;
 pub mod session;
 pub mod storage;
 

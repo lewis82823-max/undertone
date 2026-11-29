@@ -233,7 +233,7 @@ fn bob_session() -> (Account, Session, Session) {
 }
 
 #[test]
-fn old_ratchet_keys_are_overwritten_when_a_session_is_saved() {
+fn old_ratchet_and_ml_kem_keys_are_overwritten_when_a_session_is_saved() {
     for secure in [false, true] {
         let d = tempfile::tempdir().unwrap();
         let ks = SoftwareKeystore::new();
@@ -241,6 +241,7 @@ fn old_ratchet_keys_are_overwritten_when_a_session_is_saved() {
         s.set_secure_delete_for_tests(secure);
         let (alice, mut sa, mut sb) = bob_session();
         s.save_session(&sb).unwrap();
+        assert!(sb.has_waiting_kem_key_for_tests(), "the saved state includes a waiting ML-KEM seed");
         let old_secrets = sb.secrets_for_tests();
         // Other chats saved afterwards, as on a real device: the old row now sits
         // between other rows, so its freed space can't simply be reused.

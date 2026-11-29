@@ -158,7 +158,7 @@ impl Clone for KemPreKey {
         Self {
             id: self.id,
             last_resort: self.last_resort,
-            pair: mlkem1024::KeyPair::from_seed(Zeroizing::new(*self.pair.seed())),
+            pair: mlkem1024::KeyPair::from_seed(self.pair.seed().clone()),
             signature: self.signature,
         }
     }
@@ -197,7 +197,7 @@ impl KemPreKey {
         let mut out = Zeroizing::new(Vec::with_capacity(133));
         out.extend_from_slice(&self.id.to_be_bytes());
         out.push(u8::from(self.last_resort));
-        out.extend_from_slice(self.pair.seed());
+        out.extend_from_slice(self.pair.seed().as_slice());
         out.extend_from_slice(&self.signature.to_bytes());
         out
     }
@@ -209,7 +209,7 @@ impl KemPreKey {
             1 => true,
             _ => return Err(Error::Malformed),
         };
-        let pair = mlkem1024::KeyPair::from_seed(Zeroizing::new(r.array::<64>()?));
+        let pair = mlkem1024::KeyPair::from_seed(crate::secret::SecretBox::<64>::from_slice(r.take(64)?)?);
         let signature = Signature::from_bytes(&r.array::<64>()?);
         r.finish()?;
         Ok(Self { id, last_resort, pair, signature })

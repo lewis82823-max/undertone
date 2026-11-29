@@ -34,8 +34,14 @@ const SESSION_MAGIC: &[u8; 4] = b"UTS\x01";
 
 /// Largest plaintext in a message that carries the prekey header.
 pub const MAX_FIRST_PLAINTEXT: usize = MAX_CONTENT_LEN - 1 - PREKEY_HEADER_LEN - ratchet::OVERHEAD;
-/// Largest plaintext in a normal message.
+/// Largest plaintext in a message without post-quantum ratchet data.
 pub const MAX_PLAINTEXT: usize = MAX_CONTENT_LEN - 1 - ratchet::OVERHEAD;
+/// Largest plaintext in a message that carries an ML-KEM ciphertext.
+pub const MAX_PLAINTEXT_WITH_PQ_CIPHERTEXT: usize = MAX_PLAINTEXT - ratchet::PQ_CIPHERTEXT_EXTRA;
+/// Largest plaintext in a message that carries an ML-KEM public key. Messages on
+/// a chain like this are the smallest, so callers that split long text can plan
+/// with this value.
+pub const MAX_PLAINTEXT_WITH_PQ_KEY: usize = MAX_PLAINTEXT - ratchet::PQ_KEY_EXTRA;
 
 /// An end-to-end encrypted session with one contact.
 pub struct Session {
@@ -98,7 +104,7 @@ impl Session {
             None => None,
         };
         let est = pqxdh::respond(me, sender, &header, &spk, &kem, opk.as_ref())?;
-        let mut ratchet = Ratchet::init_responder(&est.sk, spk.secret().clone(), est.ad);
+        let mut ratchet = Ratchet::init_responder(&est.sk, spk.secret().clone(), est.ad)?;
         let plaintext = ratchet.decrypt(rng, message)?;
 
         // Authenticated: now commit, atomically.
@@ -124,7 +130,11 @@ impl Session {
 
     /// Largest plaintext the next [`Session::encrypt`] accepts.
     pub fn max_plaintext(&self) -> usize {
-        if self.pending.is_some() { MAX_FIRST_PLAINTEXT } else { MAX_PLAINTEXT }
+        if self.pending.is_some() {
+            MAX_FIRST_PLAINTEXT
+        } else {
+            MAX_CONTENT_LEN - 1 - self.ratchet.next_overhead()
+        }
     }
 
     /// Encrypts a message for the peer. Pass the result to `sealed_sender::seal`.
@@ -132,6 +142,11 @@ impl Session {
         let max = self.max_plaintext();
         if plaintext.len() > max {
             return Err(Error::ContentTooLarge { max });
+        }
+        if self.pending.is_some() && self.ratchet.next_overhead() != ratchet::OVERHEAD {
+            // Can't happen: PQ data only starts after the first reply, which also
+            // clears `pending`. Checked anyway so a message can never overflow.
+            return Err(Error::Malformed);
         }
         let msg = self.ratchet.encrypt(plaintext)?;
         let mut out = Vec::with_capacity(1 + PREKEY_HEADER_LEN + msg.len());
@@ -183,6 +198,10 @@ impl Session {
     #[cfg(test)]
     pub(crate) fn secrets_for_tests(&self) -> Vec<[u8; 32]> {
         self.ratchet.secrets_for_tests()
+    }
+    #[cfg(test)]
+    pub(crate) fn has_waiting_kem_key_for_tests(&self) -> bool {
+        self.ratchet.has_waiting_kem_key_for_tests()
     }
 
     /* ------------------------- persistence ------------------------- */
@@ -237,7 +256,12 @@ impl Session {
 }
 
 // Keep the size budget honest at compile time.
-const _: () = assert!(MAX_FIRST_PLAINTEXT == 375 && MAX_PLAINTEXT == 1989);
+const _: () = assert!(
+    MAX_FIRST_PLAINTEXT == 374
+        && MAX_PLAINTEXT == 1988
+        && MAX_PLAINTEXT_WITH_PQ_CIPHERTEXT == 896
+        && MAX_PLAINTEXT_WITH_PQ_KEY == 800
+);
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
@@ -299,7 +323,9 @@ mod tests {
         let env = seal(&b.acct, &to_alice, &sb.encrypt(b"hi alice").unwrap()).unwrap();
         let opened = open(&alice, &env).unwrap();
         assert_eq!(sa.decrypt(&mut OsRng, &opened.sender, &opened.content).unwrap().as_slice(), b"hi alice");
-        assert_eq!(sa.max_plaintext(), MAX_PLAINTEXT, "prekey header dropped after reply");
+        // Prekey header dropped after the reply; this chain now carries the
+        // ML-KEM ciphertext to Bob's advertised key instead.
+        assert_eq!(sa.max_plaintext(), MAX_PLAINTEXT_WITH_PQ_CIPHERTEXT);
         let w = sa.encrypt(b"x").unwrap();
         assert!(!Session::is_first_message(&w));
         assert_eq!(sb.decrypt(&mut OsRng, &alice.public_identity(), &w).unwrap().as_slice(), b"x");
@@ -401,9 +427,23 @@ mod tests {
         assert_eq!(w.len(), MAX_CONTENT_LEN);
         assert!(matches!(sa.encrypt(&vec![0u8; MAX_FIRST_PLAINTEXT + 1]), Err(Error::ContentTooLarge { .. })));
         let (mut sb, _) = Session::accept(&mut OsRng, &b.acct, &mut b.store, &alice.public_identity(), &w).unwrap();
-        let r = sb.encrypt(&vec![1u8; MAX_PLAINTEXT]).unwrap();
-        assert_eq!(r.len(), MAX_CONTENT_LEN);
-        sa.decrypt(&mut OsRng, &b.acct.public_identity(), &r).unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        // Many round trips at the exact maximum: every kind of message must fill
+        // the envelope exactly, and one byte more must be refused.
+        fn send_max(from: &mut Session, to: &mut Session, sender: &PublicIdentity, seen: &mut std::collections::BTreeSet<usize>) {
+            let max = from.max_plaintext();
+            seen.insert(max);
+            assert!(matches!(from.encrypt(&vec![0u8; max + 1]), Err(Error::ContentTooLarge { .. })));
+            let wire = from.encrypt(&vec![1u8; max]).unwrap();
+            assert_eq!(wire.len(), MAX_CONTENT_LEN, "max {max}");
+            to.decrypt(&mut OsRng, sender, &wire).unwrap();
+        }
+        let (alice_id, bob_id) = (alice.public_identity(), b.acct.public_identity());
+        for _ in 0..6 {
+            send_max(&mut sb, &mut sa, &bob_id, &mut seen);
+            send_max(&mut sa, &mut sb, &alice_id, &mut seen);
+        }
+        assert!(seen.contains(&MAX_PLAINTEXT_WITH_PQ_KEY) && seen.contains(&MAX_PLAINTEXT_WITH_PQ_CIPHERTEXT), "{seen:?}");
     }
 
     #[test]

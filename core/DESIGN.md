@@ -1,7 +1,7 @@
 # Undertone messenger: threat model and architecture
 
-Status: **draft v0.3**. Accounts, Sealed Sender, prekeys, PQXDH, the Double
-Ratchet and encrypted storage are implemented in `src/`. Everything else is design only and is marked *planned*.
+Status: **draft v0.4**. Accounts, Sealed Sender, prekeys, PQXDH, the
+post-quantum triple ratchet and encrypted storage are implemented in `src/`. Everything else is design only and is marked *planned*.
 
 ## 1. Threat model
 
@@ -29,7 +29,8 @@ Ratchet and encrypted storage are implemented in `src/`. Everything else is desi
 | Server reads messages | E2EE, keys only on devices | Sealed Sender + PQXDH + Double Ratchet (done) |
 | Server learns the sender | Sealed Sender: sender identity encrypted to recipient | `sealed_sender.rs` |
 | Server learns the message size | Fixed 3,273-byte envelope; transport cells of a fixed size | `sealed_sender.rs`, transport (planned) |
-| Harvest now, decrypt later | Hybrid X25519 + ML-KEM-768 in Sealed Sender; PQXDH with ML-KEM-1024 for sessions (done); SPQR-style PQ ratchet for post-compromise security against quantum attackers (planned) | `sealed_sender.rs`, `pqxdh.rs` |
+| Harvest now, decrypt later | Hybrid X25519 + ML-KEM-768 in Sealed Sender; PQXDH with ML-KEM-1024; ML-KEM-768 ratchet about every round trip | `sealed_sender.rs`, `pqxdh.rs`, `ratchet.rs` |
+| Device compromise + quantum computer | PQ ratchet heals the session at the first KEM step made after the theft (tested with a simulated quantum attacker) | `ratchet.rs` |
 | MITM at first contact | 60-digit safety numbers compared out of band; QR scanning | `account.rs` |
 | Malformed-input / oracle attacks | One opaque `Decrypt` error; constant-time unpadding; low-order-point and FIPS 203 key checks | `sealed_sender.rs` |
 | IP address leaks | All traffic over Tor (Arti) or a Nym mixnet; no direct client-to-server or P2P connections | transport (planned) |
@@ -69,9 +70,8 @@ Ratchet and encrypted storage are implemented in `src/`. Everything else is desi
  │  │ sealed_sender  hybrid PQ envelope, fixed 3,273 bytes                     [DONE]      │ │
  │  │ prekeys        signed X25519 + ML-KEM-1024 prekeys, bundles, store       [DONE]      │ │
  │  │ pqxdh          session setup: X25519 x4 + ML-KEM-1024, transcript-bound  [DONE]      │ │
- │  │ ratchet        Double Ratchet, ChaCha20-Poly1305, atomic decrypt         [DONE]      │ │
+ │  │ ratchet        Double Ratchet + ML-KEM-768 PQ ratchet, atomic decrypt    [DONE]      │ │
  │  │ session        PQXDH + ratchet, fits one envelope, persistable           [DONE]      │ │
- │  │ pq_ratchet     SPQR-style ML-KEM ratchet for PQ post-compromise security [planned]   │ │
  │  │ storage        SQLCipher; key = HKDF(Argon2id(pass) ‖ hw-wrapped secret) [DONE]      │ │
  │  │ transport      Arti (Tor) / Nym client, fixed-size cells, cover traffic  [planned]   │ │
  │  └──────────────────────────────────────────────────────────────────────────────────┘ │
@@ -135,25 +135,51 @@ prekey and id, the ephemeral key and the KEM ciphertext). That rules out the
 key-substitution / re-encapsulation issues found in early PQXDH revisions, without
 assuming ML-KEM is binding. All DH outputs must be contributory.
 
-### `ratchet`
+### `ratchet` (Double Ratchet + post-quantum KEM ratchet)
 Signal's Double Ratchet: HKDF-SHA-256 root KDF, HMAC-SHA-256 chain KDF,
-ChaCha20-Poly1305 per message, 41-byte header bound as associated data with the
-PQXDH transcript. Decryption is **transactional**: it works on a copy of the state
-and commits only if the message authenticates, so forged, replayed or corrupted
-messages can't change the session. Skipping is capped (1,000 per chain, 2,000
-stored). The post-compromise security here is classical (X25519). A quantum attacker
-who steals a device's state could follow the session until the PQ ratchet
-module exists.
+ChaCha20-Poly1305 per message, header bound as associated data with the PQXDH
+transcript. Decryption is **transactional**: forged, replayed or corrupted messages
+can't change the session. Skipping is capped (1,000 per chain, 2,000 stored).
+
+**PQ ratchet (PQ3-style, ML-KEM-768).** A sending chain that doesn't carry a
+ciphertext advertises a fresh ML-KEM-768 public key in every message header. At the
+peer's next DH step it encapsulates to it, mixes the shared secret (plus a hash
+binding the key id and ciphertext) into its new sending chain's root KDF, and sends
+the ciphertext in every message of that chain. The first party mixes the same secret
+into its receiving chain and wipes the KEM secret. The two directions alternate, so
+there's a fresh PQ secret about every round trip. That is as often as the envelope
+allows, since a key and a ciphertext don't fit together. SPQR's chunking/erasure codes were
+not needed: envelopes are fixed-size, so a whole key costs plaintext room, not bandwidth.
+
+**Tested with a simulated quantum attacker:** it steals Alice's full state, then is
+handed every X25519 secret Alice makes afterwards, but not her new ML-KEM secrets.
+Classical-only control: the attacker reads all 12 following round trips. With the PQ
+ratchet: it reads only the first (whose KEM key it stole), then nothing, every run.
+
+**Keys in memory:** all ratchet secrets are heap `SecretBox`es. While a KEM key waits
+for the reply, only its 64-byte seed is kept; the 2,400-byte private key is
+expanded for decapsulation only and wiped. A test checks the seed is zeroed after use, and
+the storage test checks old KEM seeds don't linger in the database file.
+
+Plaintext per envelope: 1,988 bytes normally, 896 with a KEM ciphertext, 800 with a
+KEM public key, 374 while the PQXDH header is attached. `Session::max_plaintext()`
+gives the exact value for the next message.
 
 ### `session`
 * `0x01 ‖ PreKeyHeader ‖ ratchet msg` until the first reply, then `0x02 ‖ ratchet msg`.
-* Always fits in one 2,047-byte Sealed Sender payload: 375 bytes of plaintext while
-  the 1,614-byte prekey header is attached, 1,989 after.
+* Always fits in one 2,047-byte Sealed Sender payload; a test sends at the exact
+  maximum for every message kind (prekey, plain, KEM key, KEM ciphertext).
 * `accept` deletes one-time keys and records the replay fingerprint **only after**
   the first message decrypts, so forged first messages can't use up Bob's keys.
 * Repeated first messages (Alice sends several before Bob replies) route to the
   same session; a replayed one is refused even when only last-resort keys were used.
 * `to_bytes` / `from_bytes` for the SQLCipher store (next module).
+
+### `secret`
+`SecretBox<N>`: heap buffer wiped on drop, so moves don't leave stale copies.
+`scrub_stack()` overwrites the stack region libcrux used after it handled secrets
+by value. This is best effort; safe Rust can't reach copies that a library makes
+inside its own frames.
 
 ### `storage`
 * **Key:** `db_key = HKDF-SHA-256(Argon2id(NFKC(pass), salt, 64 MiB/t=3/p=4) ‖ device_secret)`.
@@ -217,8 +243,6 @@ macros libcrux uses for its verification annotations. It is a build-time
 proc-macro and none of its code ends up in the binary. Re-check when libcrux updates.
 
 ## 5. Planned modules (in order)
-1. **pq_ratchet**: SPQR-style sparse ML-KEM ratchet mixed into the root key, for
-   post-compromise security against quantum attackers.
-2. **transport**: Arti (Tor) client and fixed-size cells, then Nym and cover traffic.
-3. **server**
-4. **ffi + platform keystores**: uniffi bindings; Kotlin/Swift `HardwareKeystore`.: RAM-only mailbox and prekey directory.
+1. **transport**: Arti (Tor) client and fixed-size cells, then Nym and cover traffic.
+2. **server**
+3. **ffi + platform keystores**: uniffi bindings; Kotlin/Swift `HardwareKeystore`.: RAM-only mailbox and prekey directory.
