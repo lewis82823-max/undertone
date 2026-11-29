@@ -10,12 +10,13 @@
     set(k, v) { try { localStorage.setItem('darkside.' + k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
   };
 
-  /* ---------- model ---------- */
-  let uid = 0;
-  const all = [];
+  /* ---------- model (rebuildable, so visitors' own tools appear instantly) ---------- */
+  const MINE = '★ My Tools';
+  let uid = 0, all = [], root, byPath, byId, branches, leafUrls;
   function build(arr, parent) {
     const n = { id: uid++, name: arr[0], parent, depth: parent ? parent.depth + 1 : 0 };
     n.path = parent ? parent.path + '/' + n.name : n.name;
+    n.mine = !!(parent && (parent.mine || (parent.depth === 0 && n.name === MINE))) || (n.depth === 1 && n.name === MINE);
     if (Array.isArray(arr[1])) {
       n.children = arr[1].map((c) => build(c, n));
       n.leaves = n.children.reduce((s, c) => s + (c.children ? c.leaves : 1), 0);
@@ -29,13 +30,23 @@
     all.push(n);
     return n;
   }
-  const root = build(window.DARKSIDE_DATA, null);
-  const byPath = new Map(all.map((n) => [n.path, n]));
-  const byId = []; all.forEach((n) => { byId[n.id] = n; });
-  const branches = all.filter((n) => n.children);
-  const leafUrls = new Set(all.filter((n) => n.url).map((n) => n.url));
-
-  $('#stats').textContent = `${leafUrls.size} resources · ${root.children.length} categories`;
+  function treeData() {
+    const base = window.DARKSIDE_DATA;
+    const cfg = window.DS_CONFIG;
+    const mine = (cfg && cfg.features && cfg.features.mytools === false) ? [] : store.get('mytools', []);
+    if (!Array.isArray(mine) || !mine.length) return base;
+    return [base[0], [[MINE, mine.map((t) => [t.name, t.url, t.flags || '', t.desc || ''])]].concat(base[1])];
+  }
+  function model() {
+    uid = 0; all = [];
+    root = build(treeData(), null);
+    byPath = new Map(all.map((n) => [n.path, n]));
+    byId = []; all.forEach((n) => { byId[n.id] = n; });
+    branches = all.filter((n) => n.children);
+    leafUrls = new Set(all.filter((n) => n.url).map((n) => n.url));
+    $('#stats').textContent = `${leafUrls.size} resources · ${root.children.length} categories`;
+  }
+  model();
 
   /* ---------- state ---------- */
   const expanded = new Set(store.get('open', [root.path]).filter((p) => byPath.has(p)));
@@ -76,9 +87,15 @@
     if (w == null) { ctx.font = font; w = ctx.measureText(s).width; wCache.set(key, w); }
     return w;
   }
-  const F_NODE = '500 13px Inter, system-ui, sans-serif';
-  const F_ROOT = '600 19px "Space Grotesk", system-ui, sans-serif';
-  const F_FLAG = '600 11px Inter, system-ui, sans-serif';
+  // label fonts follow the CSS variables, so the visitor's font choice is measured correctly
+  let F_NODE, F_ROOT, F_FLAG;
+  function setFonts() {
+    const cs = getComputedStyle(document.documentElement);
+    const sans = cs.getPropertyValue('--sans').trim() || 'Inter, system-ui, sans-serif';
+    const head = cs.getPropertyValue('--head').trim() || sans;
+    F_NODE = `500 13px ${sans}`; F_ROOT = `600 19px ${head}`; F_FLAG = `600 11px ${sans}`;
+  }
+  setFonts();
   function labelW(n) {
     let w = textW(n.name, n.depth === 0 ? F_ROOT : F_NODE);
     if (n.flags) w += 6 + textW('(' + n.flags + ')', F_FLAG);
@@ -323,7 +340,7 @@
 
   /* ---------- favourites ---------- */
   function toggleFav(url) {
-    if (favs.has(url)) favs.delete(url); else favs.add(url);
+    if (favs.has(url)) favs.delete(url); else { favs.add(url); if (DS.award) DS.award('fav', url); }
     saveFavs();
     render(true);
     if ($('#favDlg').open) renderFavs();
@@ -346,8 +363,8 @@
     $('#empty').hidden = !empty;
     $('#treeView').hidden = view !== 'tree';
     listEl.hidden = view !== 'list';
-    $('#viewTree').setAttribute('aria-selected', view === 'tree');
-    $('#viewList').setAttribute('aria-selected', view === 'list');
+    $('#viewTree').setAttribute('aria-pressed', view === 'tree');
+    $('#viewList').setAttribute('aria-pressed', view === 'list');
     if (view === 'tree') {
       if (keepView) {
         // re-render without moving the camera
@@ -385,7 +402,14 @@
   window.addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(() => { if (view === 'tree') fit(); }, 150); });
 
   // shared with shell.js, investigate.js and toolkit.js
-  const DS = window.DS = { $, esc, store, render: () => render(), get query() { return query; } };
+  const DS = window.DS = {
+    $, esc, store, render: () => render(), get query() { return query; },
+    rebuild() { model(); applySearch(); render(true); },
+    refreshFonts() { setFonts(); wCache.clear(); if (view === 'tree') render(true); },
+    categories: () => root.children.filter((c) => c.children && !c.mine).map((c) => c.name),
+    findTool: (url) => all.find((n) => n.url === url),
+    countTools: () => leafUrls.size
+  };
 
   saveFavs();
   render();

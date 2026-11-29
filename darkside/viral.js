@@ -232,6 +232,7 @@
       <div class="inv-actions">${post && post.user ? `<button class="btn sm" data-inv="${esc(post.user)}">Investigate @${esc(post.user)} →</button>` : ''}<button class="btn sm" data-case>+ Add to case</button></div></div>` +
       (facts.length ? `<dl class="facts">${facts.map(([k, val]) => `<div><dt>${esc(k)}</dt><dd>${esc(val)}</dd></div>`).join('')}</dl>` : '') +
       `<div class="groups">${groups.map(([name, links]) => `<div class="card grp"><div class="grp-head"><h3>${esc(name)}</h3></div>${linkList(links)}</div>`).join('')}</div>`;
+    if (DS.award) DS.award('viral_check', v);
     out._case = post && post.time ? `${v} (posted ${fmt(post.time).utc})` : v;
     out.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -241,6 +242,7 @@
     out.innerHTML = `<div class="inv-head"><div><span class="type-pill">Trend</span><code class="inv-val">${esc(q)}</code></div><div class="inv-actions"><button class="btn sm" data-case>+ Add to case</button></div></div>` +
       `<div class="groups">${trackLinks(q).map(([name, links]) => `<div class="card grp"><div class="grp-head"><h3>${esc(name)}</h3></div>${linkList(links)}</div>`).join('')}</div>`;
     out._case = 'Trend: ' + q;
+    if (DS.award) DS.award('trend', q);
     out.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   $('#vCheck').addEventListener('submit', (e) => { e.preventDefault(); showCheck(); });

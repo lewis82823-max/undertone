@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Privacy, terms &amp; accessibility · The Dark Side</title>
+<meta name="description" content="How The Dark Side handles your data (it doesn't collect any), the rules for using it, and our accessibility statement.">
+<meta name="theme-color" content="#02060a">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+<style>
+  body{overflow:auto}
+  .doc{position:relative;z-index:1;max-width:820px;margin:0 auto;padding:28px var(--gutter) 80px}
+  .doc h1{margin:8px 0 6px;font:700 34px var(--head);color:#fff;letter-spacing:-.02em}
+  .doc h2{margin:38px 0 10px;font:600 22px var(--head);color:#fff}
+  .doc h3{margin:22px 0 6px;font:600 16px var(--head);color:#fff}
+  .doc p,.doc li{color:var(--muted);line-height:1.7}
+  .doc a{color:var(--green)}
+  .doc strong{color:var(--text)}
+  .toc{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}
+  .toc a{padding:6px 12px;border:1px solid var(--line-2);border-radius:999px;text-decoration:none;color:var(--text);font-size:13px}
+  .toc a:hover{border-color:rgba(var(--acc-rgb),.5);color:var(--green)}
+  .tbl{width:100%;border-collapse:collapse;margin:10px 0;font-size:13.5px}
+  .tbl th,.tbl td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  .tbl th{color:var(--text);font-weight:600}
+  .tbl td{color:var(--muted)}
+  .tbl code{font-size:12.5px}
+  .summary{padding:18px 20px;border:1px solid rgba(var(--acc-rgb),.35);border-radius:16px;background:rgba(var(--acc-rgb),.06)}
+  .summary ul{margin:6px 0 0;padding-left:20px}
+  .back{display:inline-flex;align-items:center;gap:8px;color:var(--muted);text-decoration:none;font-size:14px}
+  .back:hover{color:var(--green)}
+  @media (max-width:640px){.tbl th:nth-child(3),.tbl td:nth-child(3){display:none}}
+</style>
+</head>
+<body>
+<a class="skip" href="#doc">Skip to content</a>
+<main class="doc" id="doc">
+  <a class="back" href="./">← Back to The Dark Side</a>
+  <h1>Privacy, terms &amp; accessibility</h1>
+  <p>Last updated 28 November 2026.</p>
+  <nav class="toc" aria-label="On this page"><a href="#privacy">Privacy</a><a href="#storage">What's stored</a><a href="#third">Other services</a><a href="#rights">Your choices</a><a href="#terms">Terms of use</a><a href="#a11y">Accessibility</a><a href="#credits">Credits</a></nav>
+
+  <div class="summary">
+    <strong>The short version</strong>
+    <ul>
+      <li>No ads, no analytics, no tracking pixels and no fingerprinting.</li>
+      <li>We don't run a server and we don't collect, see, sell or share your data.</li>
+      <li>Anything you save (favourites, case notes, your tools, points, settings) stays in <em>your</em> browser, on <em>your</em> device. Profiles are encrypted with your password.</li>
+      <li>You decide what's remembered in <strong>Cookie settings</strong>, and you can delete everything in one click.</li>
+      <li>Use the site lawfully and ethically. No stalking, harassment or doxxing.</li>
+    </ul>
+  </div>
+
+  <h2 id="privacy">Privacy</h2>
+  <p>The Dark Side is a static website: plain files sent to your browser, which then does all the work. There is no account server, no database and no back end. We can't see what you search, investigate or save.</p>
+  <p>The site's fonts are hosted on the site itself, so loading a page doesn't contact Google or any other font service.</p>
+
+  <h2 id="storage">What's stored on your device</h2>
+  <p>We use one essential cookie, plus your browser's own storage when you allow it. Nothing here is sent to us.</p>
+  <table class="tbl">
+    <thead><tr><th scope="col">Name</th><th scope="col">What it's for</th><th scope="col">How long</th></tr></thead>
+    <tbody>
+      <tr><td><code>ds_consent</code> (cookie)</td><td>Remembers your cookie choice. <strong>Essential.</strong></td><td>1 year</td></tr>
+      <tr><td><code>ds_session</code> (cookie)</td><td>Which profile is signed in on this device. Only set if you sign in. <strong>Essential.</strong></td><td>Until you close the browser, or 30 days with "Keep me signed in"</td></tr>
+      <tr><td><code>dsx.profiles</code>, <code>dsx.vault.*</code></td><td>Profiles you create: a name, a password check (never the password itself) and your data, encrypted with AES-256.</td><td>Until you delete the profile</td></tr>
+      <tr><td><code>dsx.key.*</code></td><td>The key that unlocks your profile while you're signed in.</td><td>While signed in</td></tr>
+      <tr><td><code>darkside.*</code></td><td>Guest memory: favourites, open folders, case notes, My Tools, points, look and settings. <strong>Only with the Memory option.</strong></td><td>Until you turn Memory off or clear it</td></tr>
+      <tr><td><code>dsx.ann</code></td><td>Remembers that you closed an announcement.</td><td>Until a new announcement</td></tr>
+      <tr><td><code>dsx.admin</code></td><td>Only on the site owner's own device: their encrypted owner access.</td><td>Until removed</td></tr>
+    </tbody>
+  </table>
+  <p>If you choose <strong>Essential only</strong> and don't sign in, nothing you do is kept after you close the tab.</p>
+
+  <h2 id="third">When other services are involved</h2>
+  <ul>
+    <li><strong>Links to tools.</strong> The directory and searches link to other websites. When you open one, you're on that site and its own privacy policy and terms apply. Listing a site isn't an endorsement.</li>
+    <li><strong>Leaked password check.</strong> Your password is hashed (SHA-1) in your browser and only the <em>first 5 characters of the hash</em> are sent to Have I Been Pwned's service (<code>api.pwnedpasswords.com</code>). Your password itself never leaves the page.</li>
+    <li><strong>Suggest a tool.</strong> This opens a pre-filled form on GitHub. Anything you submit there is public, and <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener noreferrer" target="_blank">GitHub's privacy statement</a> applies.</li>
+    <li><strong>Hosting.</strong> The site is hosted on GitHub Pages. Like any web host, GitHub may log visitors' IP addresses for security and abuse prevention. See <a href="https://docs.github.com/pages/getting-started-with-github-pages/about-github-pages#data-collection" rel="noopener noreferrer" target="_blank">GitHub Pages data collection</a>.</li>
+    <li><strong>"Use my location"</strong> in the coordinate converter asks your browser's permission, and the result stays on the page.</li>
+  </ul>
+
+  <h2 id="rights">Your choices and rights</h2>
+  <p>Open <strong>Cookie settings</strong> in the footer of any page to:</p>
+  <ul>
+    <li>switch Memory on or off at any time (switching it off deletes guest memory),</li>
+    <li>see exactly what's stored, and</li>
+    <li>delete every profile, saved item and cookie from this device.</li>
+  </ul>
+  <p>Signed-in visitors can also export, import or delete their profile from the account menu.</p>
+  <p>Because we don't hold any personal data on a server, there's nothing for us to access, correct or delete on your behalf under laws such as the UK GDPR, the EU GDPR or the CCPA. Everything is under your control on your device. If you have a question, <a href="https://github.com/lewis82823-max/undertone/issues" rel="noopener noreferrer" target="_blank">open an issue on GitHub</a>.</p>
+  <p>The site isn't aimed at children under 13.</p>
+
+  <h2 id="terms">Terms of use</h2>
+  <p>By using The Dark Side you agree to these terms.</p>
+  <h3>Use it lawfully and ethically</h3>
+  <ul>
+    <li>Use the site only for lawful purposes, such as research, journalism, education, security testing you're authorised to do, due diligence, fraud prevention and finding missing people.</li>
+    <li>Don't use it to stalk, harass, threaten, dox or intimidate anyone. Don't use it to discriminate unlawfully, to access accounts or systems without permission, or to break privacy, data protection or computer misuse laws where you live.</li>
+    <li>Follow each third-party site's own terms. Some don't allow automated collection.</li>
+    <li>If you investigate a person, think about proportionality and their right to privacy. Protect any personal data you collect, and delete it when you no longer need it.</li>
+  </ul>
+  <h3>No warranty</h3>
+  <p>The site and its tools are provided "as is", free of charge, without any warranty. Tool listings, decoded timestamps, detections and other results are aids to your own judgement, not facts. Always verify them. Third-party sites can change, go offline or become unsafe at any time.</p>
+  <h3>Liability</h3>
+  <p>To the fullest extent the law allows, the site owner isn't liable for any loss or damage from using the site, from relying on its results, or from third-party sites it links to. Nothing here limits liability that can't be limited by law.</p>
+  <h3>Your content</h3>
+  <p>Your favourites, notes, My Tools and other data are yours and stay on your device. Suggestions you submit through GitHub are public and may be added to the directory.</p>
+  <h3>Changes</h3>
+  <p>These terms may be updated. The date at the top shows the latest version.</p>
+
+  <h2 id="a11y">Accessibility statement</h2>
+  <p>We aim to meet the <a href="https://www.w3.org/TR/WCAG22/" rel="noopener noreferrer" target="_blank">Web Content Accessibility Guidelines (WCAG) 2.2</a> at level AA. The site is checked with automated accessibility testing (axe-core). It includes:</p>
+  <ul>
+    <li>full keyboard use, a "Skip to content" link and visible focus outlines;</li>
+    <li>a List view of the whole directory, as an alternative to the visual tree;</li>
+    <li>in <strong>Customise</strong>: larger text, a high-contrast mode, an easy-to-read font (Atkinson Hyperlegible) and a calm mode with less motion;</li>
+    <li>support for your device's "reduce motion" setting;</li>
+    <li>labelled controls, status messages for screen readers, and colour that's never the only signal.</li>
+  </ul>
+  <p>Known limitation: the zoomable tree is visual. Use the List view or search for the same content in a form that works well with screen readers.</p>
+  <p>If something is hard to use, please <a href="https://github.com/lewis82823-max/undertone/issues" rel="noopener noreferrer" target="_blank">tell us on GitHub</a>.</p>
+
+  <h2 id="credits">Credits</h2>
+  <p>Inspired by <a href="https://osintframework.com/" rel="noopener noreferrer" target="_blank">OSINT Framework</a>. Fonts: Inter, Space Grotesk, JetBrains Mono and Atkinson Hyperlegible, all under the SIL Open Font License (<a href="fonts/LICENSE.txt">licence</a>). Password breach data: <a href="https://haveibeenpwned.com/" rel="noopener noreferrer" target="_blank">Have I Been Pwned</a>. All other trademarks belong to their owners.</p>
+</main>
+</body>
+</html>
