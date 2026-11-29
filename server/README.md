@@ -15,7 +15,9 @@ addresses, no timestamps.
 | Erases on pickup | one zeroizing heap buffer per envelope; wiped right after its DELIVER cell is written | `envelopes_are_erased_from_process_memory_on_pickup` (reads `/proc/<pid>/mem`: 1 copy before, 0 after) |
 
 Envelopes are held until delivered, bounded by per-mailbox (1,024), total (200,000)
-and account (1,000,000) caps. There is no time-based expiry, because that would need
+and account (1,000,000) caps. On a small server, lower the total with `--max-waiting`
+(memory is locked, so it must fit in RAM): e.g. `--max-waiting 20000` (≈ 65 MB)
+on a 1 GB machine. There is no time-based expiry, because that would need
 stored times. A restart erases everything, so restart the server regularly (e.g.
 weekly) as the effective expiry.
 

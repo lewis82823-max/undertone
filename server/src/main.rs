@@ -1,4 +1,8 @@
-//! `undertone-server --listen 127.0.0.1:7443 [--owner <owner key>] [--allow-swap]`
+//! `undertone-server --listen 127.0.0.1:7443 [--owner <owner key>] [--max-waiting <n>] [--allow-swap]`
+//!
+//! `--max-waiting` caps messages held for everyone together (3.3 KB each;
+//! default 200,000 ≈ 650 MB). Memory is locked, so on a small server keep it well
+//! under the RAM: e.g. 20,000 (≈ 65 MB) on a 1 GB machine.
 //!
 //! `--owner` takes the owner key the app shows under Speed menu → Relay owner
 //! (144 hex characters: the account's public identity). That account can see
@@ -36,6 +40,7 @@ fn current_window() -> u32 {
 struct Args {
     listen: SocketAddr,
     owner: Option<PublicIdentity>,
+    max_waiting: Option<usize>,
     allow_swap: bool,
     /// Debug builds only: keep the process dumpable so tests can inspect its
     /// memory and I/O counters from outside.
@@ -45,6 +50,7 @@ struct Args {
 fn parse_args() -> Option<Args> {
     let mut listen = None;
     let mut owner = None;
+    let mut max_waiting = None;
     let mut allow_swap = false;
     let mut allow_inspection = false;
     let mut it = std::env::args().skip(1);
@@ -53,6 +59,7 @@ fn parse_args() -> Option<Args> {
             "--listen" => listen = it.next()?.parse::<SocketAddr>().ok(),
             "--allow-swap" => allow_swap = true,
             "--owner" => owner = Some(parse_owner(&it.next()?)?),
+            "--max-waiting" => max_waiting = Some(it.next()?.parse::<usize>().ok().filter(|n| (100..=5_000_000).contains(n))?),
             #[cfg(debug_assertions)]
             "--insecure-allow-inspection" => allow_inspection = true,
             _ => return None,
@@ -63,7 +70,7 @@ fn parse_args() -> Option<Args> {
     if !listen.ip().is_loopback() {
         return None;
     }
-    Some(Args { listen, owner, allow_swap, allow_inspection })
+    Some(Args { listen, owner, max_waiting, allow_swap, allow_inspection })
 }
 
 /// 144 hex characters → the owner's public identity (72 bytes).
@@ -91,12 +98,17 @@ fn main() -> ExitCode {
     }
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread().enable_all().build() else { return ExitCode::from(6) };
     let memory_locked = !args.allow_swap;
-    rt.block_on(run(args.listen, args.owner, memory_locked))
+    let mut limits = Limits::default();
+    if let Some(n) = args.max_waiting {
+        limits.max_total = n;
+        limits.max_per_mailbox = limits.max_per_mailbox.min(n);
+    }
+    rt.block_on(run(args.listen, args.owner, memory_locked, limits))
 }
 
-async fn run(listen: SocketAddr, owner: Option<PublicIdentity>, memory_locked: bool) -> ExitCode {
+async fn run(listen: SocketAddr, owner: Option<PublicIdentity>, memory_locked: bool, limits: Limits) -> ExitCode {
     let Ok(listener) = TcpListener::bind(listen).await else { return ExitCode::from(3) };
-    let store = Arc::new(Store::new(Limits::default()));
+    let store = Arc::new(Store::new(limits));
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let cfg = Arc::new(ConnConfig { idle: Duration::from_secs(300), window: current_window, owner, memory_locked });
     let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) else { return ExitCode::from(6) };

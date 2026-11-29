@@ -226,6 +226,16 @@ async fn the_owner_pinned_with_owner_flag_sees_totals_and_no_one_else_does() {
     assert_eq!((st.accounts, st.messages_waiting, st.erased), (0, 0, 0));
     let stranger = Account::generate_offline();
     assert!(owner_request(&net, &stranger, OwnerCommand::EraseWaiting).await.unwrap().is_none());
+    // --max-waiting: out-of-range values are refused (exit code 2).
+    for bad in ["5", "abc", "99999999999"] {
+        let st = Command::new(env!("CARGO_BIN_EXE_undertone-server"))
+            .args(["--listen", "127.0.0.1:1", "--max-waiting", bad])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(st.code(), Some(2), "{bad}");
+    }
     // A malformed --owner value is refused at start (exit code 2).
     let status = Command::new(env!("CARGO_BIN_EXE_undertone-server"))
         .args(["--listen", "127.0.0.1:1", "--owner", "abc"])
