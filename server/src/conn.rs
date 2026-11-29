@@ -9,6 +9,10 @@
 //! * on FETCH each envelope is copied into a heap DELIVER cell, written, and then
 //!   both buffers are zeroized at once. If the write fails, the envelope goes
 //!   back to the front of the mailbox instead.
+//!
+//! The prekey directory (UPLOAD, GET_BUNDLE, STATUS) carries only public keys.
+//! UPLOAD and STATUS must be signed by the mailbox owner; GET_BUNDLE is open to
+//! anyone and always gets exactly one BUNDLE cell back, found or not.
 
 use std::time::Duration;
 
@@ -19,7 +23,8 @@ use undertone_core::account::{AccountNumber, PublicIdentity};
 use undertone_core::sealed_sender::ENVELOPE_LEN;
 use undertone_core::secret::SecretBox;
 use undertone_transport::cell::{
-    CELL_LEN, ClientCell, ENVELOPE_OFFSET, FETCH_BATCH, FETCH_CONTEXT, REGISTER_CONTEXT, fetch_message, kind,
+    CELL_LEN, ClientCell, ENVELOPE_OFFSET, FETCH_BATCH, FETCH_CONTEXT, REGISTER_CONTEXT, STATUS_CONTEXT, ServerCell, UPLOAD_CONTEXT,
+    fetch_message, kind, upload_body,
 };
 use zeroize::Zeroize;
 
@@ -97,6 +102,40 @@ async fn handle<S: AsyncWrite + Unpin>(stream: &mut S, cell: &Cell, store: &Stor
             let envelopes = if authorized { store.take(mailbox, FETCH_BATCH) } else { Vec::new() };
             deliver(stream, store, mailbox, envelopes).await
         }
+        kind::UPLOAD => {
+            let Ok(ClientCell::Upload { mailbox, window, nonce, upload, signature }) = ClientCell::decode(cell.as_slice()) else { return false };
+            let fresh = window.abs_diff((cfg.window)()) <= 1;
+            let signed = fresh
+                && store.identity(mailbox).is_some_and(|id| {
+                    upload_body(mailbox, window, &nonce, &upload)
+                        .is_ok_and(|body| id.verify(UPLOAD_CONTEXT, &body, &Signature::from_bytes(&signature)).is_ok())
+                });
+            // Forged or stale uploads are dropped silently (no reply either way).
+            if signed {
+                store.publish(mailbox, upload);
+            }
+            true
+        }
+        kind::GET_BUNDLE => {
+            let Ok(ClientCell::GetBundle { mailbox }) = ClientCell::decode(cell.as_slice()) else { return false };
+            let reply = ServerCell::Bundle(store.bundle(mailbox).map(Box::new));
+            reply_with(stream, &reply).await
+        }
+        kind::STATUS => {
+            let Ok(ClientCell::Status { mailbox, window, nonce, signature }) = ClientCell::decode(cell.as_slice()) else { return false };
+            let fresh = window.abs_diff((cfg.window)()) <= 1;
+            let authorized = fresh
+                && store.identity(mailbox).is_some_and(|id| {
+                    id.verify(STATUS_CONTEXT, &fetch_message(mailbox, window, &nonce), &Signature::from_bytes(&signature)).is_ok()
+                });
+            let st = if authorized { Some(store.directory_status(mailbox)) } else { None };
+            let reply = ServerCell::StatusReply {
+                has_entry: st.is_some_and(|s| s.has_entry),
+                one_time_prekeys: st.map_or(0, |s| s.one_time_prekeys),
+                one_time_kem_prekeys: st.map_or(0, |s| s.one_time_kem_prekeys),
+            };
+            reply_with(stream, &reply).await
+        }
         kind::ACK => {
             // Envelopes were already wiped when delivered; ACK is accepted for the
             // fixed traffic shape only.
@@ -104,6 +143,11 @@ async fn handle<S: AsyncWrite + Unpin>(stream: &mut S, cell: &Cell, store: &Stor
         }
         _ => false,
     }
+}
+
+async fn reply_with<S: AsyncWrite + Unpin>(stream: &mut S, reply: &ServerCell) -> bool {
+    let Ok(out) = reply.encode() else { return false };
+    stream.write_all(out.as_slice()).await.is_ok() && stream.flush().await.is_ok()
 }
 
 /// Writes exactly FETCH_BATCH cells. Each envelope is wiped right after its cell
@@ -258,6 +302,59 @@ mod tests {
         let task = tokio::spawn(async move { serve(server, &store, cfg()).await });
         client.write_all(&junk).await.unwrap();
         tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
+    }
+
+    fn upload_cell(signer: &Account, mailbox: AccountNumber, window: u32, upload: undertone_transport::cell::Upload) -> Box<[u8; CELL_LEN]> {
+        let nonce = [3u8; 16];
+        let body = upload_body(mailbox, window, &nonce, &upload).unwrap();
+        let signature = signer.sign(UPLOAD_CONTEXT, &body).to_bytes();
+        ClientCell::Upload { mailbox, window, nonce, upload, signature }.encode().unwrap()
+    }
+    fn status_cell(a: &Account) -> Box<[u8; CELL_LEN]> {
+        let nonce = [5u8; 32];
+        let signature = a.sign(STATUS_CONTEXT, &fetch_message(a.number(), NOW, &nonce)).to_bytes();
+        ClientCell::Status { mailbox: a.number(), window: NOW, nonce, signature }.encode().unwrap()
+    }
+
+    #[tokio::test]
+    async fn directory_publish_status_and_lookup() {
+        use rand_core::OsRng;
+        use undertone_core::prekeys::{KemPreKey, OneTimePreKey, SignedPreKey};
+        use undertone_transport::cell::Upload;
+        let store = Arc::new(Store::new(Limits::default()));
+        let bob = Account::generate_offline();
+        let mallory = Account::generate_offline();
+        let n = bob.number();
+        let opk = OneTimePreKey::generate(&mut OsRng, 7).public();
+        let entry = vec![
+            register_cell(&bob),
+            upload_cell(&bob, n, NOW, Upload::SealedSenderKey(bob.signed_kem_public_key())),
+            upload_cell(&bob, n, NOW, Upload::SignedPreKey(SignedPreKey::generate(&mut OsRng, &bob, 1).public())),
+            upload_cell(&bob, n, NOW, Upload::LastResortKemPreKey(KemPreKey::generate(&mut OsRng, &bob, 1, true).public())),
+            // Forged (Mallory's key) and stale uploads are ignored.
+            upload_cell(&mallory, n, NOW, Upload::OneTimePreKeys(vec![OneTimePreKey::generate(&mut OsRng, 66).public()])),
+            upload_cell(&bob, n, NOW - 3, Upload::OneTimePreKeys(vec![OneTimePreKey::generate(&mut OsRng, 67).public()])),
+            upload_cell(&bob, n, NOW, Upload::OneTimePreKeys(vec![opk.clone()])),
+            status_cell(&bob),
+        ];
+        let got = roundtrip(store.clone(), entry, 1).await;
+        assert!(got[0] == ServerCell::StatusReply { has_entry: true, one_time_prekeys: 1, one_time_kem_prekeys: 0 });
+        // Someone else asking for Bob's status learns nothing.
+        let nonce = [5u8; 32];
+        let sig = mallory.sign(STATUS_CONTEXT, &fetch_message(n, NOW, &nonce)).to_bytes();
+        let forged = ClientCell::Status { mailbox: n, window: NOW, nonce, signature: sig }.encode().unwrap();
+        let got = roundtrip(store.clone(), vec![forged], 1).await;
+        assert!(got[0] == ServerCell::StatusReply { has_entry: false, one_time_prekeys: 0, one_time_kem_prekeys: 0 });
+        // Lookups: the one-time key once, then none; unknown accounts get the same-size "not found".
+        let get = |m| ClientCell::GetBundle { mailbox: m }.encode().unwrap();
+        let got = roundtrip(store.clone(), vec![get(n), get(n), get(mallory.number())], 3).await;
+        let ServerCell::Bundle(Some(b1)) = &got[0] else { panic!("bundle") };
+        assert!(b1.bundle.one_time_prekey.as_ref() == Some(&opk) && b1.bundle.identity == bob.public_identity());
+        let ServerCell::Bundle(Some(b2)) = &got[1] else { panic!("bundle") };
+        assert!(b2.bundle.one_time_prekey.is_none() && b2.bundle.kem_prekey.last_resort);
+        assert!(got[2] == ServerCell::Bundle(None));
+        // The verifying side accepts what the relay served.
+        assert!(undertone_core::session::Session::initiate(&mut OsRng, &mallory, &bob.public_identity(), &b2.bundle).is_ok());
     }
 
     #[tokio::test]

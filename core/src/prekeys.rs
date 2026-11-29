@@ -257,6 +257,75 @@ impl core::fmt::Debug for KemPreKeyPublic {
     }
 }
 
+impl SignedPreKeyPublic {
+    /// Encoded length: `id ‖ key ‖ signature`.
+    pub const LEN: usize = 4 + 32 + 64;
+    /// Canonical encoding (as inside a bundle).
+    pub fn to_bytes(&self) -> [u8; Self::LEN] {
+        let mut out = [0u8; Self::LEN];
+        let (a, rest) = out.split_at_mut(4);
+        let (b, c) = rest.split_at_mut(32);
+        a.copy_from_slice(&self.id.to_be_bytes());
+        b.copy_from_slice(self.key.as_bytes());
+        c.copy_from_slice(&self.signature.to_bytes());
+        out
+    }
+    /// Decodes; signatures are checked later, against a trusted identity.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        let v = Self { id: r.u32()?, key: X25519Public::from(r.array::<32>()?), signature: Signature::from_bytes(&r.array::<64>()?) };
+        r.finish()?;
+        Ok(v)
+    }
+}
+
+impl OneTimePreKeyPublic {
+    /// Encoded length: `id ‖ key`.
+    pub const LEN: usize = 4 + 32;
+    /// Canonical encoding.
+    pub fn to_bytes(&self) -> [u8; Self::LEN] {
+        let mut out = [0u8; Self::LEN];
+        let (a, b) = out.split_at_mut(4);
+        a.copy_from_slice(&self.id.to_be_bytes());
+        b.copy_from_slice(self.key.as_bytes());
+        out
+    }
+    /// Decodes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        let v = Self { id: r.u32()?, key: X25519Public::from(r.array::<32>()?) };
+        r.finish()?;
+        Ok(v)
+    }
+}
+
+impl KemPreKeyPublic {
+    /// Encoded length: `id ‖ last_resort ‖ key ‖ signature`.
+    pub const LEN: usize = 4 + 1 + KEM_PREKEY_LEN + 64;
+    /// Canonical encoding (as inside a bundle).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(Self::LEN);
+        out.extend_from_slice(&self.id.to_be_bytes());
+        out.push(u8::from(self.last_resort));
+        out.extend_from_slice(self.key.as_slice());
+        out.extend_from_slice(&self.signature.to_bytes());
+        out
+    }
+    /// Decodes; the signature (which covers the last-resort flag) is checked later.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        let id = r.u32()?;
+        let last_resort = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Error::Malformed),
+        };
+        let v = Self { id, last_resort, key: Box::new(r.array::<KEM_PREKEY_LEN>()?), signature: Signature::from_bytes(&r.array::<64>()?) };
+        r.finish()?;
+        Ok(v)
+    }
+}
+
 /// Everything an initiator needs to start a session with someone. A server hands
 /// out one bundle per request and should give each one-time key out only once.
 #[derive(Clone, PartialEq, Debug)]
@@ -283,9 +352,9 @@ pub(crate) struct VerifiedBundle {
 
 impl PreKeyBundle {
     /// Encoded length without / with a one-time prekey.
-    pub const LEN_WITHOUT_OPK: usize = PublicIdentity::LEN + (4 + 32 + 64) + (4 + 1 + KEM_PREKEY_LEN + 64) + 1;
+    pub const LEN_WITHOUT_OPK: usize = PublicIdentity::LEN + SignedPreKeyPublic::LEN + KemPreKeyPublic::LEN + 1;
     /// See [`PreKeyBundle::LEN_WITHOUT_OPK`].
-    pub const LEN_WITH_OPK: usize = Self::LEN_WITHOUT_OPK + 4 + 32;
+    pub const LEN_WITH_OPK: usize = Self::LEN_WITHOUT_OPK + OneTimePreKeyPublic::LEN;
 
     /// Checks the bundle against the contact the user trusts.
     pub(crate) fn verify(&self, expected_owner: &PublicIdentity) -> Result<VerifiedBundle, Error> {
@@ -317,22 +386,16 @@ impl PreKeyBundle {
         })
     }
 
-    /// Canonical encoding.
+    /// Canonical encoding: `identity ‖ signed prekey ‖ KEM prekey ‖ 0|1 [‖ one-time prekey]`.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(Self::LEN_WITH_OPK);
         out.extend_from_slice(&self.identity.to_bytes());
-        out.extend_from_slice(&self.signed_prekey.id.to_be_bytes());
-        out.extend_from_slice(self.signed_prekey.key.as_bytes());
-        out.extend_from_slice(&self.signed_prekey.signature.to_bytes());
-        out.extend_from_slice(&self.kem_prekey.id.to_be_bytes());
-        out.push(u8::from(self.kem_prekey.last_resort));
-        out.extend_from_slice(self.kem_prekey.key.as_slice());
-        out.extend_from_slice(&self.kem_prekey.signature.to_bytes());
+        out.extend_from_slice(&self.signed_prekey.to_bytes());
+        out.extend_from_slice(&self.kem_prekey.to_bytes());
         match &self.one_time_prekey {
             Some(o) => {
                 out.push(1);
-                out.extend_from_slice(&o.id.to_be_bytes());
-                out.extend_from_slice(o.key.as_bytes());
+                out.extend_from_slice(&o.to_bytes());
             }
             None => out.push(0),
         }
@@ -343,26 +406,11 @@ impl PreKeyBundle {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let mut r = Reader::new(bytes);
         let identity = PublicIdentity::from_bytes(r.take(PublicIdentity::LEN)?)?;
-        let signed_prekey = SignedPreKeyPublic {
-            id: r.u32()?,
-            key: X25519Public::from(r.array::<32>()?),
-            signature: Signature::from_bytes(&r.array::<64>()?),
-        };
-        let id = r.u32()?;
-        let last_resort = match r.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err(Error::Malformed),
-        };
-        let kem_prekey = KemPreKeyPublic {
-            id,
-            last_resort,
-            key: Box::new(r.array::<KEM_PREKEY_LEN>()?),
-            signature: Signature::from_bytes(&r.array::<64>()?),
-        };
+        let signed_prekey = SignedPreKeyPublic::from_bytes(r.take(SignedPreKeyPublic::LEN)?)?;
+        let kem_prekey = KemPreKeyPublic::from_bytes(r.take(KemPreKeyPublic::LEN)?)?;
         let one_time_prekey = match r.u8()? {
             0 => None,
-            1 => Some(OneTimePreKeyPublic { id: r.u32()?, key: X25519Public::from(r.array::<32>()?) }),
+            1 => Some(OneTimePreKeyPublic::from_bytes(r.take(OneTimePreKeyPublic::LEN)?)?),
             _ => return Err(Error::Malformed),
         };
         r.finish()?;

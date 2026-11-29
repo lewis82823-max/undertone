@@ -72,6 +72,7 @@ pub struct TorNetwork<R: Runtime = PreferredRuntime> {
     send: Arc<TorClient<R>>,
     fetch: Arc<TorClient<R>>,
     self_cover: Arc<TorClient<R>>,
+    directory: Arc<TorClient<R>>,
     onion: OnionAddress,
     port: u16,
 }
@@ -102,6 +103,7 @@ impl<R: Runtime> TorNetwork<R> {
             send: client.isolated_client(),
             fetch: client.isolated_client(),
             self_cover: client.isolated_client(),
+            directory: client.isolated_client(),
             client,
             onion,
             port,
@@ -136,6 +138,7 @@ impl<R: Runtime> AnonymousNetwork for TorNetwork<R> {
             Purpose::Send => &self.send,
             Purpose::Fetch => &self.fetch,
             Purpose::SelfCover => &self.self_cover,
+            Purpose::Directory => &self.directory,
         };
         // The address was validated as a v3 onion at construction; Arti builds a
         // rendezvous circuit, so no exit relay and no clearnet host is involved.

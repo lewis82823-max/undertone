@@ -308,6 +308,28 @@ pub struct SignedKemPublicKey {
     pub signature: Signature,
 }
 
+impl SignedKemPublicKey {
+    /// Encoded length: `key ‖ signature`.
+    pub const LEN: usize = KEM_PUBLIC_KEY_LEN + 64;
+    /// Canonical encoding.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(Self::LEN);
+        out.extend_from_slice(self.key.as_slice());
+        out.extend_from_slice(&self.signature.to_bytes());
+        out
+    }
+    /// Decodes; the signature is checked by `VerifiedRecipient::new`.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() != Self::LEN {
+            return Err(Error::Malformed);
+        }
+        let (k, sig) = bytes.split_at(KEM_PUBLIC_KEY_LEN);
+        let key: Box<[u8; KEM_PUBLIC_KEY_LEN]> = Box::new(k.try_into().map_err(|_| Error::Malformed)?);
+        let sig: [u8; 64] = sig.try_into().map_err(|_| Error::Malformed)?;
+        Ok(Self { key, signature: Signature::from_bytes(&sig) })
+    }
+}
+
 impl fmt::Debug for SignedKemPublicKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("SignedKemPublicKey(..)")

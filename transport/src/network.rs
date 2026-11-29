@@ -27,6 +27,8 @@ pub enum Purpose {
     Fetch,
     /// Cover looped to our own mailbox (only when we have no contacts).
     SelfCover,
+    /// Prekey-directory lookups of other people.
+    Directory,
 }
 
 /// A network that hides who we are from the server.

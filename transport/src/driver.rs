@@ -29,6 +29,7 @@ use undertone_core::sealed_sender::{ENVELOPE_LEN, VerifiedRecipient};
 
 use crate::TransportError;
 use crate::cell::{CELL_LEN, ClientCell, FETCH_BATCH, FETCH_CONTEXT, REGISTER_CONTEXT, ServerCell, fetch_message};
+use crate::directory::PrekeyPublisher;
 use crate::network::{AnonymousNetwork, Purpose, ServerStream};
 use crate::shaper::{CoverFactory, Outgoing, Shaper, Tick, TrafficProfile};
 
@@ -55,6 +56,7 @@ struct Shared<N: AnonymousNetwork> {
     suspended: AtomicBool,
     stopped: AtomicBool,
     cover_needed: tokio::sync::Notify,
+    publisher: Mutex<Option<Arc<dyn PrekeyPublisher>>>,
 }
 
 /// Handle to the running transport.
@@ -87,6 +89,7 @@ impl<N: AnonymousNetwork + 'static> Transport<N> {
             suspended: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             cover_needed: tokio::sync::Notify::new(),
+            publisher: Mutex::new(None),
         });
         let (tx, rx) = mpsc::channel(64);
         tokio::spawn(cover_loop(shared.clone()));
@@ -104,6 +107,21 @@ impl<N: AnonymousNetwork + 'static> Transport<N> {
     /// Local traffic counters (never sent anywhere).
     pub fn stats(&self) -> crate::shaper::ShaperStats {
         lock(&self.shared.shaper).stats()
+    }
+
+    /// Publishes our prekeys to the relay's directory (checked and topped up on
+    /// every new fetch stream).
+    pub fn set_publisher(&self, publisher: Arc<dyn PrekeyPublisher>) {
+        *lock(&self.shared.publisher) = Some(publisher);
+    }
+
+    /// Looks up someone's prekey bundle (isolated circuit). Unverified: see
+    /// [`crate::directory::fetch_bundle`].
+    pub async fn fetch_bundle(&self, mailbox: AccountNumber) -> Result<Option<crate::cell::DirectoryBundle>, TransportError> {
+        if self.shared.suspended.load(Ordering::SeqCst) {
+            return Err(TransportError::NotConnected);
+        }
+        crate::directory::fetch_bundle(self.shared.network.as_ref(), mailbox).await
     }
 
     /// Real messages still waiting to go out.
@@ -236,6 +254,10 @@ async fn fetch_once<N: AnonymousNetwork>(
         let signature = s.account.sign(REGISTER_CONTEXT, &identity).to_bytes();
         let reg = ClientCell::Register { identity, signature }.encode()?;
         st.write_all(reg.as_slice()).await.map_err(|_| TransportError::NotConnected)?;
+        let publisher = lock(&s.publisher).clone();
+        if let Some(p) = publisher {
+            crate::directory::maintain(&mut st, &s.account, p.as_ref()).await?;
+        }
         *stream = Some(st);
     }
     let st = stream.as_mut().ok_or(TransportError::NotConnected)?;

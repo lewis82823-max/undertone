@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cell;
+pub mod directory;
 pub mod driver;
 pub mod network;
 pub mod shaper;
@@ -54,6 +55,7 @@ mod tests {
     const SOURCES: &[(&str, &str)] = &[
         ("lib.rs", include_str!("lib.rs")),
         ("cell.rs", include_str!("cell.rs")),
+        ("directory.rs", include_str!("directory.rs")),
         ("driver.rs", include_str!("driver.rs")),
         ("network.rs", include_str!("network.rs")),
         ("shaper.rs", include_str!("shaper.rs")),
