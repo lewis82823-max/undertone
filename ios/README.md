@@ -99,10 +99,11 @@ software stand-in in `ffi/src/enclave.rs` and `ffi/src/engine/tests.rs`).
   call in `App/` was checked against it: names, argument labels and types, error cases,
   record fields, the `Engine(dataDir:keys:)` constructor and the `undertone_ffiFFI`
   module name. The `Sendable` requirements of the generated protocols are met.
-* **Swift app: not compiled.** There was no Swift toolchain or iOS SDK where it was
-  written. Expect small fixes (warnings, an API detail) on the first Xcode build.
-  `build-ios.sh` (cross-compiling OpenSSL, SQLCipher and ring for
-  `aarch64-apple-ios`) is also untested until it runs on a Mac.
+* **Swift app: compiles.** GitHub Actions (`macos-latest`, Xcode 16) cross-compiles the
+  Rust engine for `aarch64-apple-ios` (OpenSSL, SQLCipher and ring included), generates
+  the bindings, and archives the app with no Swift errors or warnings, producing an
+  unsigned `Undertone.ipa`. **Not yet run on an iPhone:** the Secure Enclave, Tor
+  bootstrap and the UI have only been tested through the Rust bridge, not on a device.
 * Contacts are added **by account number** (keys from the relay's prekey
   directory, over Tor) or by exchanging invite codes. Either way they start
   unverified: compare safety numbers in person. Someone new who writes first shows up
