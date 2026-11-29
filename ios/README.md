@@ -26,6 +26,16 @@ open Undertone.xcodeproj                           # pick your iPhone, press Run
 `xcrun devicectl device install app --device <id> build/ipa/Undertone.ipa`. With a
 free Apple ID, the app stops launching after 7 days until you install it again.
 
+**No Mac? Build in GitHub Actions.** `.github/workflows/build-ios.yml` builds an
+**unsigned** `Undertone.ipa` on a macOS runner (Rust for `aarch64-apple-ios`,
+XcodeGen, the XCFramework, then `xcodebuild archive` with `CODE_SIGNING_ALLOWED=NO`)
+and uploads it as the `Undertone-ipa` artifact. From your phone: Actions → *Build iOS
+(unsigned .ipa)* → *Run workflow*, optionally with your relay's `.onion` address (or
+set the `UNDERTONE_RELAY_ONION` repository variable). Download the artifact (GitHub
+wraps it in a .zip), then sign and install it with Sideloadly or AltStore: iOS won't
+install an unsigned app. The run summary shows the .ipa's SHA-256. The relay address
+ends up in the app's Info.plist, so anyone who can download the artifact can read it.
+
 **Run on a real iPhone.** The Simulator has no Secure Enclave, and the app refuses to
 run without one instead of falling back to software keys.
 

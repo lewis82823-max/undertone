@@ -1,0 +1,132 @@
+# Builds an UNSIGNED Undertone.ipa on a macOS runner and uploads it as a build
+# artifact (Actions → this run → Artifacts → Undertone-ipa).
+#
+# Run it from your phone: GitHub app or github.com → Actions → "Build iOS (unsigned
+# .ipa)" → Run workflow. Optionally paste your relay's .onion address; otherwise the
+# repository variable UNDERTONE_RELAY_ONION is used (Settings → Secrets and variables
+# → Actions → Variables), and without either the app shows "No relay set".
+#
+# An unsigned .ipa can't be installed as is: iOS only runs signed apps. Sign it
+# when installing, e.g. with Sideloadly or AltStore and your Apple ID (free IDs:
+# the app expires after 7 days).
+
+name: Build iOS (unsigned .ipa)
+
+on:
+  workflow_dispatch:
+    inputs:
+      relay_onion:
+        description: "Relay v3 onion address (<56 chars>.onion). Empty: use the UNDERTONE_RELAY_ONION variable."
+        required: false
+        default: ""
+  push:
+    paths:
+      - "ios/**"
+      - "core/**"
+      - "transport/**"
+      - ".github/workflows/build-ios.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+      # Passed through env, never pasted into scripts, so the input can't inject shell.
+      RELAY_INPUT: ${{ inputs.relay_onion }}
+      RELAY_VAR: ${{ vars.UNDERTONE_RELAY_ONION }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+
+      - name: Relay address
+        run: |
+          onion="${RELAY_INPUT:-$RELAY_VAR}"
+          onion="$(printf '%s' "$onion" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+          if [[ -n "$onion" && ! "$onion" =~ ^[a-z2-7]{56}\.onion$ ]]; then
+            echo "::error::Relay address must be a v3 onion address: 56 characters a-z/2-7, then .onion"
+            exit 1
+          fi
+          [[ -z "$onion" ]] && echo "::warning::No relay address given; the app will show 'No relay set'."
+          echo "UNDERTONE_RELAY_ONION=$onion" >> "$GITHUB_ENV"
+
+      - name: Install Rust (aarch64-apple-ios)
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-ios
+          rustup default stable
+          rustc --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Cache Rust build
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ios/ffi/target
+          key: ios-rust-${{ runner.os }}-${{ hashFiles('ios/ffi/Cargo.lock') }}
+          restore-keys: ios-rust-${{ runner.os }}-
+
+      - name: Build Rust engine, Swift bindings, XCFramework and Xcode project
+        working-directory: ios
+        env:
+          DEVELOPMENT_TEAM: ""
+        run: ./build-ios.sh
+
+      - name: Archive (unsigned)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project Undertone.xcodeproj -scheme Undertone -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/Undertone.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" archive | tee build-xcodebuild.log | grep -E "error:|warning:|\*\* ARCHIVE" || true
+          test -d build/Undertone.xcarchive/Products/Applications/Undertone.app
+
+      - name: Package Undertone.ipa
+        working-directory: ios
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/Undertone.xcarchive/Products/Applications/Undertone.app build/ipa/Payload/
+          (cd build/ipa && zip -qry Undertone.ipa Payload && rm -rf Payload)
+          sum="$(shasum -a 256 build/ipa/Undertone.ipa | cut -d' ' -f1)"
+          size="$(du -h build/ipa/Undertone.ipa | cut -f1)"
+          {
+            echo "### Undertone.ipa (unsigned)"
+            echo ""
+            echo "- Size: $size"
+            echo "- SHA-256: \`$sum\`"
+            echo "- Relay: ${UNDERTONE_RELAY_ONION:-none set}"
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo ""
+            echo "Download it under **Artifacts** below (GitHub zips it). Sign it when installing (Sideloadly / AltStore)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Undertone.ipa
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Undertone-ipa
+          path: ios/build/ipa/Undertone.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Xcode log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: xcodebuild-log
+          path: ios/build-xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
