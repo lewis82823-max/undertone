@@ -228,10 +228,11 @@
     if (!v) return;
     const { groups, facts, post } = checkGroups(v, $('#vClaim').value);
     out.innerHTML = `<div class="inv-head"><div><span class="type-pill">Viral check</span><code class="inv-val">${esc(v.length > 90 ? v.slice(0, 90) + '…' : v)}</code></div>
-      <div class="inv-actions">${post && post.user ? `<button class="btn sm" data-inv="${esc(post.user)}">Investigate @${esc(post.user)} →</button>` : ''}<button class="btn sm" data-case>+ Add to case</button></div></div>` +
+      <div class="inv-actions">${post && post.time ? `<button class="btn sm" data-tl="${post.time}">+ Add to timeline</button>` : ''}${post && post.user ? `<button class="btn sm" data-inv="${esc(post.user)}">Investigate @${esc(post.user)} →</button>` : ''}<button class="btn sm" data-case>+ Add to case</button></div></div>` +
       (facts.length ? `<dl class="facts">${facts.map(([k, val]) => `<div><dt>${esc(k)}</dt><dd>${esc(val)}</dd></div>`).join('')}</dl>` : '') +
       `<div class="groups">${groups.map(([name, links]) => `<div class="card grp"><div class="grp-head"><h3>${esc(name)}</h3></div>${linkList(links)}</div>`).join('')}</div>`;
     if (DS.award) DS.award('viral_check', v);
+    out._platform = post && post.platform ? post.platform + ' post' : 'Post';
     out._case = post && post.time ? `${v} (posted ${fmt(post.time).utc})` : v;
     out.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -250,6 +251,8 @@
     const inv = e.target.closest('[data-inv]');
     if (inv) { DS.investigate(inv.dataset.inv, 'username'); return; }
     if (e.target.closest('[data-case]')) { DS.addToCase(out._case, 'note'); DS.toast('Added to case notes'); }
+    const tl = e.target.closest('[data-tl]');
+    if (tl && DS.addToTimeline) { DS.addToTimeline(new Date(+tl.dataset.tl), `${out._platform || 'Post'} published`, $('#vUrl').value.trim()); DS.toast('Added to the case timeline'); }
   });
   const IDEAS = ['#fyp', 'AI', 'election', 'deepfake', 'earthquake'];
   $('#vIdeas').innerHTML = '<span class="muted small">Try:</span>' + IDEAS.map((i) => `<button class="chip" type="button" data-idea="${esc(i)}">${esc(i)}</button>`).join('');

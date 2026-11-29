@@ -71,10 +71,11 @@
   chip.onclick = () => DS.investigate(chip.dataset.v);
 
   /* ---------- case notes ---------- */
-  const empty = () => ({ name: '', notes: '', targets: [], links: [], pos: {} });
+  const empty = () => ({ name: '', notes: '', targets: [], links: [], pos: {}, timeline: [] });
   let kase = Object.assign(empty(), DS.store.get('case', {}));
   if (!Array.isArray(kase.links)) kase.links = [];
   if (!kase.pos || typeof kase.pos !== 'object') kase.pos = {};
+  if (!Array.isArray(kase.timeline)) kase.timeline = [];
   const saveCase = () => {
     DS.store.set('case', kase);
     const n = kase.targets.length;
@@ -140,6 +141,7 @@
     return `# ${kase.name || 'Untitled case'}\n\nExported ${new Date().toISOString()} from The Dark Side\n\n## Targets & findings\n\n` +
       (kase.targets.map((t) => `- **${LABEL(t.type)}**: ${t.v} _(added ${new Date(t.t).toISOString()})_`).join('\n') || '_None_') +
       (kase.links.length ? `\n\n## Links\n\n${kase.links.map((l) => `- ${l[0]} → ${l[1]}${l[2] ? ` (${l[2]})` : ''}`).join('\n')}` : '') +
+      (kase.timeline.length ? `\n\n## Timeline\n\n${kase.timeline.slice().sort((a, b) => a.at.localeCompare(b.at)).map((e) => `- **${e.at.replace('T', ' ')}** ${e.what}${e.src ? ` (source: ${e.src})` : ''}`).join('\n')}` : '') +
       `\n\n## Notes\n\n${kase.notes || '_None_'}\n`;
   }
   $('#caseCopy').onclick = () => DS.copy(caseMd(), 'Case copied');

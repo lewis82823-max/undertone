@@ -154,22 +154,33 @@
           <button role="tab" data-kit="dork" aria-selected="true">Dork builder</button>
           <button role="tab" data-kit="bulk" aria-selected="false">Bulk investigate</button>
           <button role="tab" data-kit="perm" aria-selected="false">Email &amp; username guesser</button>
+          <button role="tab" data-kit="names" aria-selected="false">Name variants <span class="new">new</span></button>
+          <button role="tab" data-kit="link" aria-selected="false">Link inspector <span class="new">new</span></button>
           <button role="tab" data-kit="typo" aria-selected="false">Lookalike domains</button>
           <span class="kit-group" aria-hidden="true">Images &amp; media</span>
           <button role="tab" data-kit="exif" aria-selected="false">Photo EXIF &amp; GPS</button>
           <button role="tab" data-kit="ela" aria-selected="false">Error level analysis</button>
           <button role="tab" data-kit="frames" aria-selected="false">Video frame extractor</button>
           <button role="tab" data-kit="docmeta" aria-selected="false">Document metadata</button>
+          <button role="tab" data-kit="qr" aria-selected="false">QR code decoder <span class="new">new</span></button>
+          <button role="tab" data-kit="clean" aria-selected="false">Photo cleaner <span class="new">new</span></button>
           <span class="kit-group" aria-hidden="true">Place &amp; time</span>
           <button role="tab" data-kit="coords" aria-selected="false">Coordinates</button>
           <button role="tab" data-kit="sun" aria-selected="false">Sun &amp; shadow</button>
+          <button role="tab" data-kit="nearby" aria-selected="false">Nearby places <span class="new">new</span></button>
           <button role="tab" data-kit="time" aria-selected="false">Time &amp; ID decoder</button>
-          <span class="kit-group" aria-hidden="true">Messages &amp; data</span>
+          <span class="kit-group" aria-hidden="true">Files &amp; messages</span>
+          <button role="tab" data-kit="hashfile" aria-selected="false">File hasher <span class="new">new</span></button>
+          <button role="tab" data-kit="diff" aria-selected="false">Text compare <span class="new">new</span></button>
           <button role="tab" data-kit="headers" aria-selected="false">Email header analyser</button>
-          <button role="tab" data-kit="phone" aria-selected="false">Phone number analyser</button>
+
           <button role="tab" data-kit="ioc" aria-selected="false">IOC extractor</button>
           <button role="tab" data-kit="decode" aria-selected="false">Decode &amp; hash</button>
           <button role="tab" data-kit="pwned" aria-selected="false">Leaked password check</button>
+          <span class="kit-group" aria-hidden="true">Identifiers</span>
+          <button role="tab" data-kit="phone" aria-selected="false">Phone number analyser</button>
+          <button role="tab" data-kit="vin" aria-selected="false">Vehicle VIN decoder <span class="new">new</span></button>
+          <button role="tab" data-kit="iban" aria-selected="false">IBAN checker <span class="new">new</span></button>
         </div>
         <div id="kitBody" role="tabpanel" aria-label="Tool"></div>
       </div>
@@ -193,6 +204,11 @@
         <div id="board" class="board-canvas"></div>
         <p class="muted small" id="bdHint">Targets appear here automatically. Drag to arrange. Choose “Link two items”, then click two items to connect them.</p>
       </section>
+      <section class="card tl-card">
+        <div class="card-h"><h2>Timeline</h2><span class="muted small" id="tlCount"></span></div>
+        <form class="tl-form" id="tlForm"><label><span>When</span><input type="datetime-local" id="tlAt" step="60" required></label><label class="grow"><span>What happened</span><input id="tlWhat" required maxlength="300" placeholder="e.g. Domain registered, first post, photo taken"></label><label><span>Source (optional)</span><input id="tlSrc" maxlength="500" placeholder="link or note"></label><button class="btn go">Add event</button></form>
+        <ol class="timeline" id="tlList"></ol>
+      </section>
       <div class="case-grid">
         <section class="card">
           <div class="card-h"><h2>Targets &amp; findings</h2></div>
@@ -212,7 +228,7 @@
 
 <footer class="ftr">
   <span>For lawful research, journalism and defence. Check each site's terms and your local laws before you use it.</span>
-  <span><span class="status-dot" aria-hidden="true"></span>Private: no tracking · Inspired by <a href="https://osintframework.com/" target="_blank" rel="noopener noreferrer">OSINT Framework</a></span>
+  <span><span class="status-dot" aria-hidden="true"></span><span id="netState">Private: no tracking</span> · <button class="link-btn" id="keysLink">Shortcuts</button> · Inspired by <a href="https://osintframework.com/" target="_blank" rel="noopener noreferrer">OSINT Framework</a></span>
 </footer>
 
 <dialog id="favDlg" class="dlg" aria-label="Favourites">
@@ -220,6 +236,7 @@
   <div id="favList"></div>
 </dialog>
 <dialog id="cmdDlg" class="dlg cmd" aria-label="Command palette"></dialog>
+<dialog id="keysDlg" class="dlg" aria-label="Keyboard shortcuts"></dialog>
 <dialog id="authDlg" class="dlg" aria-label="Sign in"></dialog>
 <dialog id="mineDlg" class="dlg wide" aria-label="My tools"></dialog>
 <dialog id="rankDlg" class="dlg" aria-label="Your rank"></dialog>

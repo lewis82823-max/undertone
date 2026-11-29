@@ -161,13 +161,46 @@
     const k = DS.caseData();
     let meta = document.querySelector('.print-meta');
     if (!meta) { meta = document.createElement('div'); meta.className = 'print-meta'; $('#pane-case .sec-top').appendChild(meta); }
-    meta.innerHTML = `<p><b>${esc(k.name || 'Untitled case')}</b><br>Report generated ${esc(new Date().toLocaleString())} · ${k.targets.length} targets · ${k.links.length} links<br>Prepared with The Dark Side. Verify every finding independently.</p>`;
+    meta.innerHTML = `<p><b>${esc(k.name || 'Untitled case')}</b><br>Report generated ${esc(new Date().toLocaleString())} · ${k.targets.length} targets · ${k.links.length} links · ${k.timeline.length} timeline events<br>Prepared with The Dark Side. Verify every finding independently.</p>`;
     if (DS.award) DS.award('report', null);
     const ta = $('#caseNotes'); ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px';
     setTimeout(() => window.print(), 50);
   };
 
-  DS.onCaseChange = render;
-  if (!$('#pane-case').hidden) render();
+  /* ---------- timeline ---------- */
+  const pad = (n) => String(n).padStart(2, '0');
+  const localIso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  function renderTimeline() {
+    const k = DS.caseData(); if (!k) return;
+    const list = k.timeline.slice().sort((a, b) => a.at.localeCompare(b.at));
+    $('#tlCount').textContent = list.length ? `${list.length} event${list.length > 1 ? 's' : ''}` : '';
+    $('#tlList').innerHTML = list.length ? list.map((e, i) => {
+      const prev = list[i - 1], gap = prev ? (new Date(e.at) - new Date(prev.at)) / 864e5 : null;
+      const gapTxt = gap === null ? '' : gap < 1 / 24 ? `+${Math.round(gap * 1440)} min` : gap < 1 ? `+${Math.round(gap * 24)} h` : `+${Math.round(gap)} days`;
+      const src = e.src ? (/^https?:\/\//i.test(e.src) ? `<a class="link-btn" href="${esc(e.src)}" target="_blank" rel="noopener noreferrer nofollow">source</a>` : `<span class="muted">${esc(e.src)}</span>`) : '';
+      return `<li><time datetime="${esc(e.at)}">${esc(e.at.replace('T', ' '))}</time>${gapTxt ? `<small>${gapTxt}</small>` : '<small></small>'}<span>${esc(e.what)} ${src}</span><button class="x" data-tl-del="${esc(e.id)}" aria-label="Remove event">✕</button></li>`;
+    }).join('') : '<li class="muted empty-tl">No events yet. Add dates as you find them: registration dates, first posts, photo times. The order often tells the story.</li>';
+  }
+  DS.addToTimeline = (at, what, src) => {
+    const k = DS.caseData(); if (!k) return;
+    const d = at instanceof Date ? localIso(at) : String(at).slice(0, 16);
+    if (k.timeline.some((e) => e.at === d && e.what === what)) return;
+    k.timeline.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: d, what: String(what).slice(0, 300), src: src || '' });
+    DS.caseSave(); renderTimeline();
+    if (DS.award) DS.award('timeline', d + what);
+  };
+  $('#tlAt').value = localIso(new Date());
+  $('#tlForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    DS.addToTimeline($('#tlAt').value, $('#tlWhat').value.trim(), $('#tlSrc').value.trim());
+    $('#tlWhat').value = ''; $('#tlSrc').value = ''; $('#tlWhat').focus();
+  });
+  $('#tlList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tl-del]'); if (!b) return;
+    const k = DS.caseData(); k.timeline = k.timeline.filter((x) => x.id !== b.dataset.tlDel); DS.caseSave(); renderTimeline();
+  });
+
+  DS.onCaseChange = () => { render(); renderTimeline(); };
+  if (!$('#pane-case').hidden) { render(); renderTimeline(); }
   new ResizeObserver(() => lines()).observe(el);
 })();
