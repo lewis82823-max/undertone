@@ -54,8 +54,6 @@
 use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, Tag};
 use hkdf::Hkdf;
-use ml_kem::kem::{Decapsulate, Encapsulate, EncapsulationKey};
-use ml_kem::{Ciphertext, EncodedSizeUser, MlKem768, MlKem768Params};
 use rand_core::{CryptoRngCore, OsRng};
 use sha2::{Digest, Sha256};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
@@ -67,6 +65,7 @@ use crate::account::{
     x25519_is_contributory,
 };
 use crate::Error;
+use crate::kem::mlkem768;
 
 /// Envelope format version.
 pub const VERSION: u8 = 0x01;
@@ -75,7 +74,7 @@ pub const PADDED_CONTENT_LEN: usize = 2048;
 /// Largest content that fits in one envelope (one byte is used by the padding).
 pub const MAX_CONTENT_LEN: usize = PADDED_CONTENT_LEN - 1;
 
-const KEM_CT_LEN: usize = 1088;
+const KEM_CT_LEN: usize = mlkem768::CIPHERTEXT_LEN;
 const TAG_LEN: usize = 16;
 const HEADER_LEN: usize = 1 + 32 + KEM_CT_LEN;
 const STATIC_PLAIN_LEN: usize = PublicIdentity::LEN;
@@ -94,7 +93,7 @@ const INFO_STATIC: &[u8] = b"undertone/v1/sealed-sender/static";
 #[derive(Clone)]
 pub struct VerifiedRecipient {
     identity: PublicIdentity,
-    kem_key: EncapsulationKey<MlKem768Params>,
+    kem_key: mlkem768::PublicKey,
     kem_key_hash: [u8; 32],
 }
 
@@ -117,13 +116,8 @@ impl VerifiedRecipient {
             .signing
             .verify_strict(&msg, &signed.signature)
             .map_err(|_| Error::BadSignature)?;
-        let encoded = ml_kem::Encoded::<EncapsulationKey<MlKem768Params>>::try_from(signed.key.as_slice())
-            .map_err(|_| Error::InvalidKey)?;
-        let kem_key = EncapsulationKey::<MlKem768Params>::from_bytes(&encoded);
-        // FIPS 203 modulus check: decoding then re-encoding must give the same bytes.
-        if !bool::from(kem_key.as_bytes().as_slice().ct_eq(signed.key.as_slice())) {
-            return Err(Error::InvalidKey);
-        }
+        // FIPS 203 §7.2 input validation (the modulus check) happens here.
+        let kem_key = mlkem768::PublicKey::from_bytes(signed.key.as_slice())?;
         if !x25519_is_contributory(&identity.dh) {
             return Err(Error::InvalidKey);
         }
@@ -179,10 +173,7 @@ pub fn seal_with_rng<R: CryptoRngCore + ?Sized>(
     if !dh_e.was_contributory() {
         return Err(Error::InvalidKey);
     }
-    let (kem_ct, mut kem_ss) = recipient
-        .kem_key
-        .encapsulate(&mut KemRng(rng))
-        .map_err(|_| Error::InvalidKey)?;
+    let (kem_ct, kem_ss) = recipient.kem_key.encapsulate(rng);
 
     let mut env = Vec::with_capacity(ENVELOPE_LEN);
     env.push(VERSION);
@@ -197,7 +188,7 @@ pub fn seal_with_rng<R: CryptoRngCore + ?Sized>(
         &recipient.kem_key_hash,
         kem_ct.as_slice(),
     )?;
-    kem_ss.as_mut_slice().zeroize();
+    drop(kem_ss);
     drop(dh_e);
 
     // Layer 1: the sender's identity.
@@ -255,14 +246,9 @@ fn open_inner(recipient: &Account, envelope: &[u8]) -> Result<Opened, Error> {
     if !dh_e.was_contributory() {
         return Err(Error::Decrypt);
     }
-    let kem_ct = Ciphertext::<MlKem768>::try_from(kem_ct_bytes).map_err(|_| Error::Decrypt)?;
     // ML-KEM uses implicit rejection: a bad ciphertext gives a pseudorandom secret
     // and the AEAD below then fails. No separate error path exists.
-    let mut kem_ss = recipient
-        .kem()
-        .decapsulation
-        .decapsulate(&kem_ct)
-        .map_err(|_| Error::Decrypt)?;
+    let kem_ss = recipient.kem().decapsulate(kem_ct_bytes).map_err(|_| Error::Decrypt)?;
     let kem_pub = recipient.kem().public_bytes();
     let l1 = layer1_keys(
         dh_e.as_bytes(),
@@ -272,7 +258,7 @@ fn open_inner(recipient: &Account, envelope: &[u8]) -> Result<Opened, Error> {
         &sha256(kem_pub.as_slice()),
         kem_ct_bytes,
     )?;
-    kem_ss.as_mut_slice().zeroize();
+    drop(kem_ss);
     drop(dh_e);
 
     let mut static_plain = Zeroizing::new(static_ct.to_vec());
@@ -416,24 +402,6 @@ fn unpad(block: &[u8]) -> Result<usize, Error> {
 fn sha256(data: &[u8]) -> [u8; 32] {
     Sha256::digest(data).into()
 }
-
-/// Adapter: ML-KEM takes `&mut impl CryptoRngCore` (Sized); this wraps `?Sized` RNGs.
-struct KemRng<'a, R: CryptoRngCore + ?Sized>(&'a mut R);
-impl<R: CryptoRngCore + ?Sized> rand_core::RngCore for KemRng<'_, R> {
-    fn next_u32(&mut self) -> u32 {
-        self.0.next_u32()
-    }
-    fn next_u64(&mut self) -> u64 {
-        self.0.next_u64()
-    }
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        self.0.fill_bytes(dest)
-    }
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        self.0.try_fill_bytes(dest)
-    }
-}
-impl<R: CryptoRngCore + ?Sized> rand_core::CryptoRng for KemRng<'_, R> {}
 
 const _: () = assert!(KEM_PUBLIC_KEY_LEN == 1184 && ENVELOPE_LEN == 3273);
 

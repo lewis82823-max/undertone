@@ -18,15 +18,14 @@
 use core::fmt;
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use ml_kem::kem::{DecapsulationKey, EncapsulationKey};
-use ml_kem::{B32, EncodedSizeUser, KemCore, MlKem768, MlKem768Params};
 use rand_core::{CryptoRngCore, OsRng};
 use sha2::{Digest, Sha512};
 use subtle::ConstantTimeEq;
 use x25519_dalek::{PublicKey as X25519Public, StaticSecret};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::Error;
+use crate::kem::mlkem768;
 
 /// Number of possible account numbers: 10^16.
 const ACCOUNT_SPACE: u64 = 10_000_000_000_000_000;
@@ -35,7 +34,7 @@ const ACCOUNT_SPACE: u64 = 10_000_000_000_000_000;
 const ACCOUNT_REJECT_AT: u64 = (u64::MAX / ACCOUNT_SPACE) * ACCOUNT_SPACE;
 
 /// Size of an ML-KEM-768 encapsulation (public) key in bytes.
-pub const KEM_PUBLIC_KEY_LEN: usize = 1184;
+pub const KEM_PUBLIC_KEY_LEN: usize = mlkem768::PUBLIC_KEY_LEN;
 
 /// Version-tagged magic prefix of the secret-key export format.
 const SECRET_MAGIC: &[u8; 4] = b"UTA\x01";
@@ -320,39 +319,6 @@ pub(crate) fn kem_signature_message(owner: &PublicIdentity, kem_key: &[u8]) -> V
     m
 }
 
-/// Holds the 64-byte ML-KEM seed and the key pair expanded from it.
-pub(crate) struct KemKeyPair {
-    seed: Zeroizing<[u8; 64]>,
-    pub(crate) decapsulation: DecapsulationKey<MlKem768Params>,
-    pub(crate) encapsulation: EncapsulationKey<MlKem768Params>,
-}
-
-impl KemKeyPair {
-    fn from_seed(seed: Zeroizing<[u8; 64]>) -> Self {
-        let (d_bytes, z_bytes) = seed.split_at(32);
-        let mut d = B32::default();
-        let mut z = B32::default();
-        d.copy_from_slice(d_bytes);
-        z.copy_from_slice(z_bytes);
-        let (decapsulation, encapsulation) = MlKem768::generate_deterministic(&d, &z);
-        d.zeroize();
-        z.zeroize();
-        Self { seed, decapsulation, encapsulation }
-    }
-
-    fn generate<R: CryptoRngCore + ?Sized>(rng: &mut R) -> Self {
-        let mut seed = Zeroizing::new([0u8; 64]);
-        rng.fill_bytes(seed.as_mut());
-        Self::from_seed(seed)
-    }
-
-    pub(crate) fn public_bytes(&self) -> Box<[u8; KEM_PUBLIC_KEY_LEN]> {
-        let mut out = Box::new([0u8; KEM_PUBLIC_KEY_LEN]);
-        out.copy_from_slice(self.encapsulation.as_bytes().as_slice());
-        out
-    }
-}
-
 /* ------------------------------------------------------------------------- */
 /* Account                                                                    */
 /* ------------------------------------------------------------------------- */
@@ -364,7 +330,7 @@ pub struct Account {
     number: AccountNumber,
     signing: SigningKey,
     dh: StaticSecret,
-    kem: KemKeyPair,
+    kem: mlkem768::KeyPair,
 }
 
 impl Account {
@@ -392,7 +358,7 @@ impl Account {
                 break s;
             }
         };
-        let kem = KemKeyPair::generate(rng);
+        let kem = mlkem768::KeyPair::generate(rng);
         Self { number, signing, dh, kem }
     }
 
@@ -412,7 +378,7 @@ impl Account {
 
     /// The signed ML-KEM key to publish so others can send Sealed Sender messages.
     pub fn signed_kem_public_key(&self) -> SignedKemPublicKey {
-        let key = self.kem.public_bytes();
+        let key = Box::new(*self.kem.public_bytes());
         let msg = kem_signature_message(&self.public_identity(), key.as_slice());
         SignedKemPublicKey { signature: self.signing.sign(&msg), key }
     }
@@ -426,7 +392,7 @@ impl Account {
         &self.dh
     }
 
-    pub(crate) fn kem(&self) -> &KemKeyPair {
+    pub(crate) fn kem(&self) -> &mlkem768::KeyPair {
         &self.kem
     }
 
@@ -448,7 +414,7 @@ impl Account {
         out.extend_from_slice(&self.number.to_bytes());
         out.extend_from_slice(self.signing.as_bytes());
         out.extend_from_slice(self.dh.as_bytes());
-        out.extend_from_slice(self.kem.seed.as_slice());
+        out.extend_from_slice(self.kem.seed());
         out
     }
 
@@ -479,7 +445,7 @@ impl Account {
 
         let mut kem_seed = Zeroizing::new([0u8; 64]);
         kem_seed.copy_from_slice(kem);
-        Ok(Self { number, signing, dh, kem: KemKeyPair::from_seed(kem_seed) })
+        Ok(Self { number, signing, dh, kem: mlkem768::KeyPair::from_seed(kem_seed) })
     }
 }
 

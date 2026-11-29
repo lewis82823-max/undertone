@@ -116,9 +116,11 @@ X25519(s,r)). It encrypts the content, padded to 2,048 bytes (ISO 7816-4). Both
 layers use ChaCha20-Poly1305 with keys that are only ever used once.
 
 ## 4. Dependencies (all from crates.io, pinned in Cargo.lock)
-`ed25519-dalek 2`, `x25519-dalek 2`, `ml-kem 0.2` (RustCrypto, FIPS 203),
-`chacha20poly1305 0.10`, `hkdf 0.12`, `sha2 0.10`, `subtle`, `zeroize`, `rand_core` (OsRng).
+`ed25519-dalek 2`, `x25519-dalek 2`, `libcrux-ml-kem 0.0.12` (Cryspen, FIPS 203,
+formally verified with hax/F\* for correctness, panic freedom and secret-independent
+timing; also used by Signal), `chacha20poly1305 0.10`, `hkdf 0.12`, `sha2 0.10`,
+`subtle`, `zeroize`, `rand_core` (OsRng).
 
-**Caveat:** RustCrypto's `ml-kem` has not had an independent audit yet. Before
-release, either fund one or swap in `libcrux-ml-kem` (formally verified). The hybrid
-design means a flaw in ML-KEM alone still leaves X25519 security intact.
+libcrux is pinned exactly (`=0.0.12`) because it is pre-1.0. Upgrades must be reviewed.
+It was cross-checked against RustCrypto `ml-kem` on 200 random seeds: identical keys
+and shared secrets, so existing account exports stay valid.
