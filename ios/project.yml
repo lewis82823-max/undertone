@@ -1,0 +1,63 @@
+# XcodeGen spec. Don't edit the .xcodeproj; edit this and run ./build-ios.sh
+name: Undertone
+options:
+  bundleIdPrefix: org.undertone
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: en
+settings:
+  base:
+    # Your Apple team (needed to install on a device): export DEVELOPMENT_TEAM=XXXXXXXXXX
+    DEVELOPMENT_TEAM: ${DEVELOPMENT_TEAM}
+    # The relay's v3 onion address and port: export UNDERTONE_RELAY_ONION=...onion
+    UNDERTONE_RELAY_ONION: ${UNDERTONE_RELAY_ONION}
+    UNDERTONE_RELAY_PORT: "443"
+targets:
+  Undertone:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Generated/Swift
+    dependencies:
+      # Rust engine (built by build-ios.sh): static library + C header + module map.
+      - framework: Generated/UndertoneFFI.xcframework
+        embed: false
+      - sdk: Security.framework
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Undertone
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen:
+          UIColorName: ""
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIRequiresFullScreen: true
+        UIApplicationSupportsIndirectInputEvents: true
+        UIFileSharingEnabled: false
+        LSSupportsOpeningDocumentsInPlace: false
+        UIApplicationExitsOnSuspend: false
+        ITSAppUsesNonExemptEncryption: true
+        UndertoneRelayOnion: $(UNDERTONE_RELAY_ONION)
+        UndertoneRelayPort: $(UNDERTONE_RELAY_PORT)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.undertone.app
+        SWIFT_VERSION: "5.10"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_BITCODE: NO
+        DEAD_CODE_STRIPPING: YES
+        # The Secure Enclave doesn't exist in the Simulator; build for devices.
+        SUPPORTED_PLATFORMS: iphoneos
+        SUPPORTS_MACCATALYST: NO
+schemes:
+  Undertone:
+    build:
+      targets:
+        Undertone: all
+    run:
+      config: Debug
+    archive:
+      config: Release

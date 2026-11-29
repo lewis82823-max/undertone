@@ -1,0 +1,83 @@
+# Undertone for iPhone
+
+SwiftUI app over the Rust engine (`../core`, `../transport`), bridged with UniFFI.
+Keys live in Rust and the iPhone's Secure Enclave. Swift only draws the screens.
+
+## Build (one command)
+
+On a Mac with Xcode 15+, [rustup](https://rustup.rs) and `brew install xcodegen`:
+
+```sh
+cd ios
+export DEVELOPMENT_TEAM=XXXXXXXXXX                 # Xcode → Settings → Accounts → your team id
+export UNDERTONE_RELAY_ONION=<56 characters>.onion  # your relay (../server)
+./build-ios.sh
+open Undertone.xcodeproj                           # pick your iPhone, press Run
+```
+
+`build-ios.sh`:
+1. compiles the Rust engine for `aarch64-apple-ios` (release, LTO);
+2. generates the Swift bindings with UniFFI;
+3. packages `Generated/UndertoneFFI.xcframework`;
+4. generates `Undertone.xcodeproj` from `project.yml`.
+
+**Sideloading:** `./export-ipa.sh` archives and exports `build/ipa/Undertone.ipa`
+(method *development*). Install it with Xcode's Devices window, Apple Configurator or
+`xcrun devicectl device install app --device <id> build/ipa/Undertone.ipa`. With a
+free Apple ID, the app stops launching after 7 days until you install it again.
+
+**Run on a real iPhone.** The Simulator has no Secure Enclave, and the app refuses to
+run without one instead of falling back to software keys.
+
+## How it's put together
+
+| Layer | Where | Job |
+|---|---|---|
+| Rust engine | `ffi/src/engine.rs` | account, encrypted store, sessions, Tor, invite codes |
+| Secure Enclave | `App/SecureEnclaveKeystore.swift`, `ffi/src/enclave.rs` | hardware binding of the database key |
+| UI | `App/*.swift` | the screens from `design/undertone-screens.html` |
+| Privacy | `App/Privacy.swift`, `App/AppModel.swift` | shield, clipboard, keyboard, lifecycle |
+
+### Secure Enclave binding
+A P-256 key is created with `kSecAttrTokenIDSecureEnclave`, non-exportable,
+`kSecAttrAccessibleWhenUnlockedThisDeviceOnly` (never backed up or synced), usable only
+for `.privateKeyUsage`. The database's 32-byte device secret is wrapped **in Rust** to
+that key's public half (ECIES: P-256 ECDH, HKDF-SHA-256, AES-256-GCM). Unwrapping is
+the only step that needs the hardware: Swift asks the Enclave for one ECDH result.
+**The device secret never exists in Swift memory.** Without this phone's Secure
+Enclave, the database can't be opened even with the passphrase (tested against a
+software stand-in in `ffi/src/enclave.rs` and `ffi/src/engine/tests.rs`).
+
+### What crosses the Rust ↔ Swift boundary
+* **Never:** identity keys, ratchet keys, the database key, the device secret.
+* **Swift → Rust secrets** (passphrase, message text, ECDH result): passed as bytes
+  that Rust owns and wipes after use. Swift keeps its copy in `SecureBytes`, which wipes
+  itself with `memset_s`.
+* **Can't be wiped (iOS limits):**
+  * `SecureField`/`TextField` text lives in Swift `String`s, which are immutable. The
+    app clears them right after use.
+  * Decrypted messages must become `String`s to be displayed.
+  * The Security framework's ECDH result is a `CFData` it allocates.
+
+  Locking (`lock()`) and disappearing messages limit how long these live.
+
+### Privacy protections
+| | What the app does |
+|---|---|
+| App switcher | A solid shield covers the screen whenever the scene isn't `.active`, so iOS's snapshot never shows a chat. Also shown while the screen is recorded or mirrored (`UIScreen.isCaptured`). |
+| Background | `engine.onBackground()`: the cached passphrase key is wiped and nothing is sent. |
+| Lock | `engine.lock()` when the device locks (`protectedDataWillBecomeUnavailable`), after 5 minutes idle, or when returning after more than 60 s in the background. It stops Tor, closes the database (SQLCipher wipes the key) and drops every key. |
+| Clipboard | Account numbers and invite codes are copied with `UIPasteboard` `.expirationDate` = 60 s and `.localOnly` (no Universal Clipboard). |
+| Keyboard | Third-party keyboards are refused app-wide. Sensitive fields have no autocorrect (so nothing goes into the keyboard's learned words), autofill, inline predictions or spell-check. |
+| Screenshots | iOS doesn't let apps block them. The app shows an alert after one is taken. |
+| Files | Data lives in Application Support with `FileProtectionType.complete` (unreadable while the device is locked) and is excluded from backups. File sharing is off. |
+| Notifications | None. Nothing about messages ever reaches Apple's push service. Messages are fetched only while the app is open. |
+
+## Status: read before relying on it
+* The Rust bridge is compiled and tested on Linux (`cargo test` in `ffi/`).
+* **The Swift code and `project.yml` were written without access to a Mac.** Expect to
+  fix small compile errors on the first build. The UniFFI-generated API they target
+  was generated and checked against the Rust code.
+* Contacts are added by exchanging invite codes (the relay has no prekey directory yet).
+* iOS gives apps no background networking without push, so messages arrive only while
+  Undertone is open.

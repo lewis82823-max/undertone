@@ -1,0 +1,282 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+/// Owns the Rust engine and drives its lifecycle.
+///
+/// * background → `engine.onBackground()` (wipes the cached passphrase key; no
+///   network while backgrounded)
+/// * device locks → `engine.lock()` immediately
+/// * idle in the foreground for `idleLock`, or backgrounded longer than
+///   `backgroundLock` → `engine.lock()`
+@MainActor
+final class AppModel: ObservableObject {
+    enum Phase: Equatable { case starting, noSecureEnclave, create, unlock, ready }
+    enum TorState: Equatable { case notConfigured, connecting(Float), connected, failed }
+
+    @Published private(set) var phase: Phase = .starting
+    @Published private(set) var accountNumber = ""
+    @Published private(set) var contacts: [ContactInfo] = []
+    @Published private(set) var messages: [String: [MessageItem]] = [:]
+    @Published private(set) var unread: [String: Int] = [:]
+    @Published private(set) var tor: TorState = .notConfigured
+    @Published var busy = false
+    @Published var errorText: String?
+
+    /// Lock after this long without interaction in the foreground.
+    let idleLock: TimeInterval = 300
+    /// Lock if the app was in the background longer than this.
+    let backgroundLock: TimeInterval = 60
+
+    private var engine: Engine?
+    private var lastActivity = Date()
+    private var backgroundedAt: Date?
+    private var idleTimer: Timer?
+    private var observers: [NSObjectProtocol] = []
+    private var openConversation: String?
+
+    // MARK: Start-up
+
+    func start() {
+        guard engine == nil else { return }
+        do {
+            let dir = try Self.dataDirectory()
+            let e = try Engine(dataDir: dir.path, keys: SecureEnclaveKeystore())
+            e.setListener(listener: Listener(model: self))
+            engine = e
+            phase = e.hasAccount() ? .unlock : .create
+        } catch {
+            phase = .noSecureEnclave
+        }
+        let nc = NotificationCenter.default
+        // The device is locking: lock at once (keys and database key leave memory).
+        observers.append(nc.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
+                                        object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.lock() }
+        })
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkIdle() }
+        }
+    }
+
+    /// App data: Application Support/Undertone, excluded from backups, and file
+    /// protection "complete" (unreadable while the device is locked).
+    static func dataDirectory() throws -> URL {
+        let fm = FileManager.default
+        var dir = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("Undertone", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true,
+                               attributes: [.protectionKey: FileProtectionType.complete])
+        try fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: dir.path)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try dir.setResourceValues(values)
+        return dir
+    }
+
+    // MARK: Lifecycle
+
+    func scenePhaseChanged(_ phase: ScenePhase) {
+        switch phase {
+        case .background:
+            backgroundedAt = Date()
+            engine?.onBackground()
+        case .active:
+            if let t = backgroundedAt, Date().timeIntervalSince(t) > backgroundLock {
+                lock()
+            } else {
+                engine?.onForeground()
+            }
+            backgroundedAt = nil
+            touch()
+        default:
+            break // .inactive: the privacy shield covers the screen; nothing else changes
+        }
+    }
+
+    func touch() { lastActivity = Date() }
+
+    private func checkIdle() {
+        if self.phase == .ready && Date().timeIntervalSince(lastActivity) > idleLock {
+            lock()
+        }
+    }
+
+    func lock() {
+        guard let e = engine, e.isUnlocked() else { return }
+        e.lock()
+        contacts = []
+        messages = [:]
+        unread = [:]
+        accountNumber = ""
+        tor = .notConfigured
+        phase = .unlock
+    }
+
+    // MARK: Account
+
+    func createAccount(passphrase: SecureBytes) async {
+        guard let e = engine, !passphrase.isEmpty else { return }
+        await run {
+            defer { passphrase.wipe() }
+            return try passphrase.withData { try e.createAccount(passphrase: $0) }
+        } then: { number in
+            self.accountNumber = number
+        }
+    }
+
+    func finishOnboarding() {
+        phase = .ready
+        reloadContacts()
+        startTor()
+    }
+
+    func unlock(passphrase: SecureBytes) async {
+        guard let e = engine, !passphrase.isEmpty else { return }
+        await run {
+            defer { passphrase.wipe() }
+            try passphrase.withData { try e.unlock(passphrase: $0) }
+        } then: { _ in
+            self.accountNumber = (try? e.accountNumber()) ?? ""
+            self.phase = .ready
+            self.reloadContacts()
+            self.startTor()
+        }
+    }
+
+    /// Runs slow engine work (Argon2id takes about a second) off the main thread.
+    private func run<T>(_ work: @escaping () throws -> T, then: @escaping (T) -> Void) async {
+        busy = true
+        errorText = nil
+        let result = await Task.detached(priority: .userInitiated) { Result { try work() } }.value
+        busy = false
+        switch result {
+        case .success(let v): then(v)
+        case .failure(let e): errorText = Self.describe(e)
+        }
+    }
+
+    static func describe(_ error: Error) -> String {
+        switch error as? UndertoneError {
+        case .Unlock?: return "Wrong passphrase, or this isn't the iPhone this account was made on."
+        case .Keystore?: return "The Secure Enclave isn't available on this device."
+        case .InvalidInvite?: return "That invite code isn't valid. Copy the whole code and try again."
+        case .NotConnected?: return "Not connected to Tor yet. Your message wasn't sent."
+        case .TooLong?: return "That message is too long. Split it into shorter messages."
+        case .Locked?: return "Undertone is locked."
+        case .AlreadyExists?: return "An account already exists on this iPhone."
+        case .UnknownContact?: return "Unknown contact."
+        default: return "Something went wrong."
+        }
+    }
+
+    // MARK: Tor
+
+    private func startTor() {
+        guard let e = engine else { return }
+        let onion = (Bundle.main.object(forInfoDictionaryKey: "UndertoneRelayOnion") as? String) ?? ""
+        let port = UInt16((Bundle.main.object(forInfoDictionaryKey: "UndertoneRelayPort") as? String) ?? "443") ?? 443
+        guard onion.hasSuffix(".onion") else { tor = .notConfigured; return }
+        do {
+            let fm = FileManager.default
+            let base = try Self.dataDirectory()
+            let state = base.appendingPathComponent("tor-state", isDirectory: true)
+            let cache = base.appendingPathComponent("tor-cache", isDirectory: true)
+            for d in [state, cache] {
+                try fm.createDirectory(at: d, withIntermediateDirectories: true,
+                                       attributes: [.protectionKey: FileProtectionType.complete])
+            }
+            try e.startTor(onion: onion, port: port, stateDir: state.path, cacheDir: cache.path)
+            tor = .connecting(0)
+        } catch {
+            tor = .failed
+        }
+    }
+
+    fileprivate func torStatus(ready: Bool, progress: Float) {
+        tor = ready ? .connected : .connecting(progress)
+    }
+
+    // MARK: Contacts and messages
+
+    func reloadContacts() {
+        contacts = (try? engine?.contacts()) ?? []
+    }
+
+    func inviteCode() -> String? { try? engine?.inviteCode() }
+
+    func addContact(invite: String, name: String) -> Bool {
+        do {
+            _ = try engine?.addContact(invite: invite, name: name)
+            reloadContacts()
+            return true
+        } catch {
+            errorText = Self.describe(error)
+            return false
+        }
+    }
+
+    func safetyNumber(_ c: ContactInfo) -> String { (try? engine?.safetyNumber(accountNumber: c.accountNumber)) ?? "" }
+
+    func setVerified(_ c: ContactInfo, _ v: Bool) {
+        try? engine?.setVerified(accountNumber: c.accountNumber, verified: v)
+        reloadContacts()
+    }
+
+    func setDisappearing(_ c: ContactInfo, seconds: UInt32?) {
+        try? engine?.setDisappearing(accountNumber: c.accountNumber, seconds: seconds)
+        reloadContacts()
+    }
+
+    func open(_ c: ContactInfo) {
+        openConversation = c.accountNumber
+        unread[c.accountNumber] = 0
+        reloadMessages(c.accountNumber)
+    }
+
+    func close() { openConversation = nil }
+
+    func reloadMessages(_ account: String) {
+        messages[account] = (try? engine?.messages(accountNumber: account)) ?? []
+    }
+
+    fileprivate func received(from account: String) {
+        if openConversation == account {
+            reloadMessages(account)
+        } else {
+            unread[account, default: 0] += 1
+        }
+    }
+
+    func send(_ text: String, to c: ContactInfo) -> Bool {
+        let bytes = SecureBytes(text)
+        defer { bytes.wipe() }
+        do {
+            try bytes.withData { try engine?.sendMessage(accountNumber: c.accountNumber, text: $0) }
+            reloadMessages(c.accountNumber)
+            return true
+        } catch {
+            errorText = Self.describe(error)
+            return false
+        }
+    }
+
+    func delete(_ m: MessageItem, in c: ContactInfo) {
+        try? engine?.deleteMessage(id: m.id)
+        reloadMessages(c.accountNumber)
+    }
+}
+
+/// Engine callbacks arrive on a Rust thread; hop to the main actor.
+private final class Listener: EventListener {
+    weak var model: AppModel?
+    init(model: AppModel) { self.model = model }
+
+    func onMessage(accountNumber: String) {
+        Task { @MainActor [weak model] in model?.received(from: accountNumber) }
+    }
+
+    func onTorStatus(ready: Bool, progress: Float) {
+        Task { @MainActor [weak model] in model?.torStatus(ready: ready, progress: progress) }
+    }
+}

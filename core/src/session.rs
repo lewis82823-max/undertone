@@ -128,6 +128,12 @@ impl Session {
         &self.peer
     }
 
+    /// True for an initiator session the peer hasn't answered yet (still sending
+    /// the PQXDH header). Used to settle two people starting sessions at once.
+    pub fn is_awaiting_reply(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Largest plaintext the next [`Session::encrypt`] accepts.
     pub fn max_plaintext(&self) -> usize {
         if self.pending.is_some() {

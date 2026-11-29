@@ -1,0 +1,159 @@
+use std::sync::Arc;
+
+use undertone_core::account::Account;
+use undertone_core::sealed_sender::{self, VerifiedRecipient};
+use undertone_transport::shaper::COVER_MARKER;
+
+use super::*;
+use crate::enclave::soft::SoftEnclave;
+
+const PASS: &[u8] = b"correct horse battery staple";
+
+struct Phone {
+    engine: Arc<Engine>,
+    _dir: tempfile::TempDir,
+    enclave: Arc<SoftEnclave>,
+}
+
+fn phone() -> Phone {
+    let dir = tempfile::tempdir().unwrap();
+    let enclave = Arc::new(SoftEnclave::default());
+    let engine = Engine::new(dir.path().to_string_lossy().into_owned(), enclave.clone()).unwrap();
+    assert!(!engine.has_account());
+    engine.create_account(PASS.to_vec()).unwrap();
+    Phone { engine, _dir: dir, enclave }
+}
+
+fn texts(p: &Phone, with: &str) -> Vec<(bool, String)> {
+    p.engine.messages(with.to_string()).unwrap().into_iter().map(|m| (m.outgoing, m.text)).collect()
+}
+
+#[test]
+fn two_phones_exchange_invites_and_messages_both_ways() {
+    let (alice, bob) = (phone(), phone());
+    let (a_num, b_num) = (alice.engine.account_number().unwrap(), bob.engine.account_number().unwrap());
+    let a_invite = alice.engine.invite_code().unwrap();
+    assert!(a_invite.starts_with("UT1-"));
+    // Both add each other at once: a simultaneous start, settled by the tie-break.
+    alice.engine.add_contact(bob.engine.invite_code().unwrap(), "Bob".into()).unwrap();
+    bob.engine.add_contact(a_invite, "Alice".into()).unwrap();
+    // Safety numbers match on both phones.
+    assert_eq!(alice.engine.safety_number(b_num.clone()).unwrap(), bob.engine.safety_number(a_num.clone()).unwrap());
+
+    let a_to_b = |t: &str| {
+        let env = alice.engine.compose(AccountNumber::parse(&b_num).unwrap(), t.as_bytes()).unwrap();
+        assert_eq!(bob.engine.ingest_for_tests(&env).map(|a| a.to_string()), Some(a_num.clone()), "{t}");
+    };
+    let b_to_a = |t: &str| {
+        let env = bob.engine.compose(AccountNumber::parse(&a_num).unwrap(), t.as_bytes()).unwrap();
+        assert_eq!(alice.engine.ingest_for_tests(&env).map(|a| a.to_string()), Some(b_num.clone()), "{t}");
+    };
+    // Both send their first messages before hearing from the other.
+    let b_first = bob.engine.compose(AccountNumber::parse(&a_num).unwrap(), b"bob first").unwrap();
+    a_to_b("alice first");
+    assert_eq!(alice.engine.ingest_for_tests(&b_first).map(|a| a.to_string()), Some(b_num.clone()));
+    for i in 0..5 {
+        b_to_a(&format!("b{i}"));
+        a_to_b(&format!("a{i}"));
+    }
+    assert_eq!(texts(&bob, &a_num).len(), 12);
+    assert_eq!(texts(&alice, &b_num).len(), 12);
+    assert!(texts(&bob, &a_num).contains(&(false, "alice first".into())));
+    assert!(texts(&alice, &b_num).contains(&(false, "bob first".into())));
+}
+
+#[test]
+fn cover_strangers_and_tampering_are_dropped_silently() {
+    let (alice, bob) = (phone(), phone());
+    let b_num = bob.engine.account_number().unwrap();
+    alice.engine.add_contact(bob.engine.invite_code().unwrap(), "Bob".into()).unwrap();
+    bob.engine.add_contact(alice.engine.invite_code().unwrap(), "Alice".into()).unwrap();
+    // Cover from a real contact: dropped.
+    let (alice_acct, bob_recipient) = {
+        let ga = guard(&alice.engine.state);
+        let a = ga.as_ref().unwrap();
+        let gb = guard(&bob.engine.state);
+        let b = gb.as_ref().unwrap();
+        (a.account.clone(), VerifiedRecipient::new(&b.account.public_identity(), &b.account.signed_kem_public_key()).unwrap())
+    };
+    let cover = sealed_sender::seal(&alice_acct, &bob_recipient, &[COVER_MARKER]).unwrap();
+    assert_eq!(bob.engine.ingest_for_tests(&cover), None);
+    // A stranger (not a contact): dropped.
+    let stranger = Account::generate_offline();
+    let env = sealed_sender::seal(&stranger, &bob_recipient, b"\x02hello").unwrap();
+    assert_eq!(bob.engine.ingest_for_tests(&env), None);
+    // Tampered: dropped, and the real message still works afterwards.
+    let mut env = alice.engine.compose(AccountNumber::parse(&b_num).unwrap(), b"hi").unwrap();
+    env[2000] ^= 1;
+    assert_eq!(bob.engine.ingest_for_tests(&env), None);
+    let env = alice.engine.compose(AccountNumber::parse(&b_num).unwrap(), b"hi again").unwrap();
+    assert!(bob.engine.ingest_for_tests(&env).is_some());
+    assert_eq!(texts(&bob, &alice.engine.account_number().unwrap()), vec![(false, "hi again".into())]);
+}
+
+#[test]
+fn lock_unlock_wrong_passphrase_and_wrong_phone() {
+    let p = phone();
+    let num = p.engine.account_number().unwrap();
+    p.engine.lock();
+    assert!(!p.engine.is_unlocked());
+    assert!(matches!(p.engine.account_number(), Err(UndertoneError::Locked)));
+    assert!(matches!(p.engine.unlock(b"wrong".to_vec()), Err(UndertoneError::Unlock)));
+    // Same files, another phone's Secure Enclave: refused.
+    let other = Engine::new(p._dir.path().to_string_lossy().into_owned(), Arc::new(SoftEnclave::default())).unwrap();
+    assert!(matches!(other.unlock(PASS.to_vec()), Err(UndertoneError::Unlock)));
+    p.engine.unlock(PASS.to_vec()).unwrap();
+    assert_eq!(p.engine.account_number().unwrap(), num);
+    assert!(matches!(p.engine.create_account(PASS.to_vec()), Err(UndertoneError::AlreadyExists)));
+    let _ = &p.enclave;
+}
+
+#[test]
+fn invites_are_validated() {
+    let (alice, bob) = (phone(), phone());
+    let code = bob.engine.invite_code().unwrap();
+    // Our own invite, garbage, a truncated or edited code: all refused.
+    assert!(alice.engine.add_contact(alice.engine.invite_code().unwrap(), "me".into()).is_err());
+    assert!(alice.engine.add_contact("hello".into(), "x".into()).is_err());
+    assert!(alice.engine.add_contact(code[..code.len() - 10].to_string(), "x".into()).is_err());
+    let mut edited = code.clone().into_bytes();
+    let i = edited.len() / 2;
+    edited[i] = if edited[i] == b'A' { b'B' } else { b'A' };
+    assert!(alice.engine.add_contact(String::from_utf8(edited).unwrap(), "x".into()).is_err());
+    // Whitespace from copy/paste is fine.
+    let spaced = code.chars().enumerate().flat_map(|(i, c)| if i % 64 == 63 { vec![c, '\n'] } else { vec![c] }).collect::<String>();
+    let c = alice.engine.add_contact(spaced, "Bob\u{0007}".into()).unwrap();
+    assert_eq!(c.name, "Bob", "control characters stripped from names");
+    assert!(!c.verified);
+}
+
+#[test]
+fn disappearing_messages_expire_and_contacts_can_be_deleted() {
+    let (alice, bob) = (phone(), phone());
+    let b_num = bob.engine.account_number().unwrap();
+    alice.engine.add_contact(bob.engine.invite_code().unwrap(), "Bob".into()).unwrap();
+    alice.engine.set_disappearing(b_num.clone(), Some(0)).unwrap(); // expires immediately
+    alice.engine.compose(AccountNumber::parse(&b_num).unwrap(), b"gone").unwrap();
+    assert!(texts(&alice, &b_num).is_empty(), "expired messages are purged before listing");
+    alice.engine.set_disappearing(b_num.clone(), None).unwrap();
+    alice.engine.compose(AccountNumber::parse(&b_num).unwrap(), b"stays").unwrap();
+    assert_eq!(texts(&alice, &b_num), vec![(true, "stays".into())]);
+    alice.engine.set_verified(b_num.clone(), true).unwrap();
+    assert!(alice.engine.contacts().unwrap()[0].verified);
+    alice.engine.delete_contact(b_num.clone()).unwrap();
+    assert!(alice.engine.contacts().unwrap().is_empty());
+    assert!(alice.engine.messages(b_num).unwrap().is_empty());
+}
+
+#[test]
+fn too_long_messages_are_refused_before_anything_changes() {
+    let (alice, bob) = (phone(), phone());
+    let b_num = bob.engine.account_number().unwrap();
+    alice.engine.add_contact(bob.engine.invite_code().unwrap(), "Bob".into()).unwrap();
+    let r = alice.engine.compose(AccountNumber::parse(&b_num).unwrap(), &vec![b'x'; 5000]);
+    assert!(matches!(r, Err(UndertoneError::TooLong)));
+    assert!(texts(&alice, &b_num).is_empty());
+    // send_message without Tor running: refused, nothing recorded.
+    assert!(matches!(alice.engine.send_message(b_num.clone(), b"hi".to_vec()), Err(UndertoneError::NotConnected)));
+    assert!(texts(&alice, &b_num).is_empty());
+}

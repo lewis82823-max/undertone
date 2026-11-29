@@ -514,3 +514,23 @@ fn a_planted_wal_file_is_removed_before_sqlite_reads_it() {
     assert!(!wal.exists() && !shm.exists(), "planted WAL files must be removed");
     assert_eq!(s.messages(c).unwrap()[0].body.as_slice(), b"kept");
 }
+
+#[test]
+fn contact_list_and_contact_keys_round_trip() {
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    assert!(!Store::<SoftwareKeystore>::exists(d.path()));
+    let mut s = create(d.path(), &ks);
+    assert!(Store::<SoftwareKeystore>::exists(d.path()));
+    let (b, c) = (Account::generate_offline(), Account::generate_offline());
+    for (a, name) in [(&b, "Bob"), (&c, "Carol")] {
+        s.save_contact(&Contact { identity: a.public_identity(), name: name.into(), verified: false, disappear_after_secs: None }).unwrap();
+        s.save_contact_key(a.number(), &a.signed_kem_public_key()).unwrap();
+    }
+    let names: Vec<String> = s.contacts().unwrap().into_iter().map(|c| c.name).collect();
+    assert_eq!(names, vec!["Bob".to_string(), "Carol".to_string()]);
+    assert!(s.contact_key(b.number()).unwrap().unwrap() == b.signed_kem_public_key());
+    s.delete_contact(b.number()).unwrap();
+    assert!(s.contact_key(b.number()).unwrap().is_none());
+    assert_eq!(s.contacts().unwrap().len(), 1);
+}

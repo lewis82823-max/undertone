@@ -270,6 +270,7 @@ fn init_schema(conn: &Connection) -> Result<(), Error> {
              name TEXT NOT NULL DEFAULT '',
              verified INTEGER NOT NULL DEFAULT 0,
              disappear_secs INTEGER);
+         CREATE TABLE IF NOT EXISTS contact_keys (account INTEGER PRIMARY KEY, kem_key BLOB NOT NULL, kem_sig BLOB NOT NULL);
          CREATE TABLE IF NOT EXISTS sessions (account INTEGER PRIMARY KEY, state BLOB NOT NULL);
          CREATE TABLE IF NOT EXISTS signed_prekeys (id INTEGER PRIMARY KEY, data BLOB NOT NULL);
          CREATE TABLE IF NOT EXISTS kem_prekeys (id INTEGER PRIMARY KEY, last_resort INTEGER NOT NULL, data BLOB NOT NULL);
@@ -693,6 +694,52 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
         Ok(())
     }
 
+    /// Whether a store exists in `dir` (its key file is present). Unlocks nothing.
+    pub fn exists(dir: &Path) -> bool {
+        dir.join(KEYFILE).is_file()
+    }
+
+    /// Every contact, ordered by name.
+    pub fn contacts(&self) -> Result<Vec<Contact>, Error> {
+        let mut stmt = st(self.conn.prepare("SELECT identity, name, verified, disappear_secs FROM contacts ORDER BY name, account"))?;
+        let rows = st(stmt.query_map([], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?, r.get::<_, Option<u32>>(3)?))
+        }))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, name, verified, disappear_after_secs) = st(row)?;
+            out.push(Contact { identity: PublicIdentity::from_bytes(&id)?, name, verified, disappear_after_secs });
+        }
+        Ok(out)
+    }
+
+    /// Saves a contact's signed Sealed Sender key (from their invite).
+    pub fn save_contact_key(&self, account: AccountNumber, key: &crate::account::SignedKemPublicKey) -> Result<(), Error> {
+        st(self.conn.execute(
+            "INSERT INTO contact_keys (account, kem_key, kem_sig) VALUES (?1, ?2, ?3)
+             ON CONFLICT (account) DO UPDATE SET kem_key = excluded.kem_key, kem_sig = excluded.kem_sig",
+            params![i64_of(account.as_u64())?, key.key.as_slice(), key.signature.to_bytes().as_slice()],
+        ))?;
+        Ok(())
+    }
+
+    /// A contact's signed Sealed Sender key.
+    pub fn contact_key(&self, account: AccountNumber) -> Result<Option<crate::account::SignedKemPublicKey>, Error> {
+        let row: Option<(Vec<u8>, Vec<u8>)> = st(self
+            .conn
+            .query_row("SELECT kem_key, kem_sig FROM contact_keys WHERE account = ?1", [i64_of(account.as_u64())?], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional())?;
+        row.map(|(k, sig)| {
+            let key: Box<[u8; crate::account::KEM_PUBLIC_KEY_LEN]> =
+                Box::new(k.as_slice().try_into().map_err(|_| Error::Malformed)?);
+            let sig: [u8; 64] = sig.as_slice().try_into().map_err(|_| Error::Malformed)?;
+            Ok(crate::account::SignedKemPublicKey { key, signature: ed25519_dalek::Signature::from_bytes(&sig) })
+        })
+        .transpose()
+    }
+
     /// Looks up a contact.
     pub fn contact(&self, account: AccountNumber) -> Result<Option<Contact>, Error> {
         let row: Option<(Vec<u8>, String, bool, Option<u32>)> = st(self
@@ -715,6 +762,7 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
         let tx = st(self.conn.transaction())?;
         st(tx.execute("DELETE FROM messages WHERE contact = ?1", [a]))?;
         st(tx.execute("DELETE FROM sessions WHERE account = ?1", [a]))?;
+        st(tx.execute("DELETE FROM contact_keys WHERE account = ?1", [a]))?;
         st(tx.execute("DELETE FROM contacts WHERE account = ?1", [a]))?;
         st(tx.commit())
     }

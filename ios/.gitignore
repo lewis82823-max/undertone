@@ -1,0 +1,5 @@
+Generated/
+Undertone.xcodeproj/
+build/
+ffi/target/
+*.xcuserstate
