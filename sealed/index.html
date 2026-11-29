@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Sealed</title>
+<meta name="description" content="End-to-end encrypted, peer-to-peer messaging with no accounts, no servers and no message storage.">
+<meta name="theme-color" content="#0b0d10">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="booting">
+<noscript><p class="noscript">Sealed needs JavaScript. All encryption happens on your device.</p></noscript>
+
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+    <span>Sealed</span>
+  </div>
+  <button class="idchip" id="myId" type="button" title="Your identity" aria-label="Your identity"></button>
+  <div class="top-actions">
+    <button class="btn ghost" id="settingsBtn" type="button">Settings</button>
+    <button class="btn danger" id="wipeBtn" type="button" title="Erase everything on this device now">Wipe</button>
+  </div>
+</header>
+
+<div class="banner" id="tempBanner" hidden>
+  <span>Temporary identity. Nothing is saved: closing this tab erases your keys and every message.</span>
+  <button class="btn small" id="saveIdBtn" type="button">Keep identity on this device</button>
+</div>
+
+<main class="layout" id="app">
+  <aside class="side" aria-label="Chats">
+    <button class="btn primary block" id="newChatBtn" type="button">New chat</button>
+    <ul class="chats" id="chatList"></ul>
+    <p class="side-note">Messages exist only in this tab's memory. They are never written to disk or sent to any server.</p>
+  </aside>
+  <section class="panel" id="panel" aria-live="polite"></section>
+</main>
+
+<dialog id="dlg" aria-labelledby="dlgTitle">
+  <form method="dialog" class="dlg">
+    <h2 id="dlgTitle"></h2>
+    <div id="dlgBody"></div>
+    <div class="dlg-actions" id="dlgActions"></div>
+  </form>
+</dialog>
+
+<script src="crypto.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
