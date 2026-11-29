@@ -24,12 +24,11 @@
     "viral": true,
     "toolkit": true,
     "case": true,
-    "profiles": true,
-    "background": true
+    "profiles": true
   },
   "appearance": {
-    "accent": "#00ff88",
-    "accent2": "#33e1ff",
+    "accent": "#36f07f",
+    "accent2": "#f0b43c",
     "defaultView": "auto"
   }
 }

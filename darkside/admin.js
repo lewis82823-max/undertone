@@ -376,7 +376,6 @@
         ${tog('features.toolkit', 'Toolkit tab', 'Dork builder, decoder, IOC extractor, EXIF reader, time decoder.')}
         ${tog('features.case', 'Case notes tab', 'Visitors’ private investigation notebook.')}
         ${tog('features.profiles', 'Visitor sign-in (profiles)', 'Encrypted on-device profiles for visitors. Existing profiles stay on their devices.')}
-        ${tog('features.background', 'Animated background', 'The moving network behind the site.')}
         ${tog('features.points', 'Points, ranks & badges', 'Visitors earn XP for investigative work, rank up and unlock badges.')}
         ${tog('features.mytools', 'My Tools', 'Visitors can add their own tools to the directory and suggest them to you.')}
         ${tog('features.customise', 'Customise panel', 'Visitors can pick their own colours, text size, font, contrast and layout.')}
@@ -385,7 +384,7 @@
     bind(m);
   };
 
-  const PRESETS = [['Matrix', '#00ff88', '#33e1ff'], ['Toxic', '#a3ff12', '#00ffd5'], ['Emerald', '#10b981', '#a3e635'], ['Ice', '#38bdf8', '#818cf8'], ['Neon', '#c084fc', '#f472b6'], ['Ember', '#ff5f45', '#ffb020']];
+  const PRESETS = [['Signal', '#36f07f', '#f0b43c'], ['Phosphor', '#9dff3a', '#5fd3ff'], ['Amber', '#ffb000', '#ff6a3d'], ['Ice', '#5ec8ff', '#c8a2ff'], ['Red team', '#ff4f5e', '#ffc04d'], ['Paper', '#e8e4d8', '#c9b26b']];
   function applyAccent() {
     const h = (x) => { const n = parseInt((x || '').slice(1), 16); return isNaN(n) ? null : [(n >> 16) & 255, (n >> 8) & 255, n & 255].join(','); };
     const a = h(S.cfg.appearance.accent), b = h(S.cfg.appearance.accent2);
@@ -396,10 +395,10 @@
     const m = $('#main');
     m.innerHTML = head('Appearance', 'Accent colours for the whole site. The background stays black. This console previews your choice live.') + `
       <section class="card stack">
-        <div class="presets">${PRESETS.map(([n, a, b]) => `<button class="preset" data-a="${a}" data-b="${b}"><i style="background:linear-gradient(135deg,${a},${b})"></i>${n}</button>`).join('')}</div>
+        <div class="presets">${PRESETS.map(([n, a, b]) => `<button class="preset" data-a="${a}" data-b="${b}"><i aria-hidden="true" style="display:flex"><b style="flex:1;background:${a}"></b><b style="flex:1;background:${b}"></b></i>${n}</button>`).join('')}</div>
         <div class="grid2">
-          <label><span>Main accent</span><input type="color" data-bind="appearance.accent" data-default="#00ff88"></label>
-          <label><span>Second accent</span><input type="color" data-bind="appearance.accent2" data-default="#33e1ff"></label>
+          <label><span>Main accent</span><input type="color" data-bind="appearance.accent" data-default="#36f07f"></label>
+          <label><span>Second accent</span><input type="color" data-bind="appearance.accent2" data-default="#f0b43c"></label>
         </div>
       </section>
       <h2 class="sub">Preview</h2>

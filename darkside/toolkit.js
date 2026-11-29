@@ -579,6 +579,8 @@
     DS.store.set('kit', k);
   }
   $('#kitNav').addEventListener('click', (e) => { const b = e.target.closest('[data-kit]'); if (b) openKit(b.dataset.kit); });
-  Object.assign(DS, { openKit, md5 });
+  // other files (tools2.js) add tools here; they get the live tool container
+  DS.registerKit = (k, fn) => { KITS[k] = () => fn(body); };
+  Object.assign(DS, { openKit, md5, sha, awardLater, parseCoords, geohash });
   openKit(DS.store.get('kit', 'dork'));
 })();

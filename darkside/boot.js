@@ -302,8 +302,8 @@
   }
 
   /* ---------- visitor preferences (Customise panel) ---------- */
-  const PREF_DEFAULTS = { theme: 'site', a: '#00ff88', b: '#33e1ff', size: 'm', font: 'modern', contrast: false, density: 'comfy', motion: 'full', start: '', hide: [] };
-  const THEMES = { matrix: ['#00ff88', '#33e1ff'], toxic: ['#a3ff12', '#00ffd5'], emerald: ['#10b981', '#a3e635'], ice: ['#38bdf8', '#818cf8'], neon: ['#c084fc', '#f472b6'], ember: ['#ff5f45', '#ffb020'], mono: ['#e5e7eb', '#9ca3af'] };
+  const PREF_DEFAULTS = { theme: 'site', a: '#36f07f', b: '#f0b43c', size: 'm', font: 'modern', contrast: false, density: 'comfy', motion: 'full', start: '', hide: [] };
+  const THEMES = { signal: ['#36f07f', '#f0b43c'], phosphor: ['#9dff3a', '#5fd3ff'], amber: ['#ffb000', '#ff6a3d'], ice: ['#5ec8ff', '#c8a2ff'], red: ['#ff4f5e', '#ffc04d'], paper: ['#e8e4d8', '#c9b26b'] };
   function getPrefs() { const p = store.get('prefs', {}); return Object.assign({}, PREF_DEFAULTS, p && typeof p === 'object' ? p : {}); }
   function applyPrefs(p) {
     const html = document.documentElement, cl = html.classList;
@@ -316,14 +316,14 @@
     if (p.motion === 'reduced') cl.add('calm');
     const cfg = window.DS_CONFIG || { appearance: {} };
     const pair = p.theme === 'custom' ? [p.a, p.b] : THEMES[p.theme] || [cfg.appearance.accent, cfg.appearance.accent2];
-    const a = hexRgb(pair[0]) || '0,255,136', b = hexRgb(pair[1]) || '51,225,255';
+    const a = hexRgb(pair[0]) || '54,240,127', b = hexRgb(pair[1]) || '240,180,60';
     html.style.setProperty('--acc-rgb', a); html.style.setProperty('--acc2-rgb', b);
     document.querySelectorAll('.tab-list [data-mode]').forEach((t) => { t.hidden = (p.hide || []).includes(t.dataset.mode); });
   }
   window.DS_PREFS = { get: getPrefs, set(p) { store.set('prefs', p); applyPrefs(p); }, apply: applyPrefs, THEMES, DEFAULTS: PREF_DEFAULTS };
 
   /* ---------- load the app ---------- */
-  const SCRIPTS = ['app.js', 'investigate.js', 'viral.js', 'toolkit.js', 'shell.js', 'mytools.js', 'points.js', 'customise.js', 'account.js'];
+  const SCRIPTS = ['app.js', 'live.js', 'investigate.js', 'viral.js', 'toolkit.js', 'tools2.js', 'shell.js', 'board.js', 'home.js', 'palette.js', 'mytools.js', 'points.js', 'customise.js', 'account.js'];
   const load = (src) => new Promise((res, rej) => {
     const s = document.createElement('script');
     s.src = src; s.onload = res; s.onerror = () => rej(new Error('Failed to load ' + src));
