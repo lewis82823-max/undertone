@@ -177,6 +177,12 @@ async fn server_sees_no_client_ip_and_cannot_tell_real_from_cover() {
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
     transport.shutdown();
+    let stats = transport.stats();
+    println!("transport stats: {stats:?}");
+    // Precondition: the device kept up with the profile. If cover wasn't ready on
+    // some ticks, timing would depend on what was sent and the test below would be
+    // meaningless, so fail loudly instead.
+    assert_eq!(stats.starved, 0, "cover generation fell behind the tick rate: {stats:?}");
 
     let log = server.log.lock().unwrap();
     let real = real.lock().unwrap();

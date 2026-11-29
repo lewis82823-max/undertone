@@ -101,6 +101,11 @@ impl<N: AnonymousNetwork + 'static> Transport<N> {
         lock(&self.shared.shaper).enqueue(Outgoing::new(mailbox, envelope))
     }
 
+    /// Local traffic counters (never sent anywhere).
+    pub fn stats(&self) -> crate::shaper::ShaperStats {
+        lock(&self.shared.shaper).stats()
+    }
+
     /// Real messages still waiting to go out.
     pub fn queued(&self) -> usize {
         lock(&self.shared.shaper).queued()
@@ -199,9 +204,9 @@ async fn send_loop<N: AnonymousNetwork>(s: Arc<Shared<N>>) {
             Ok(Some(t)) => t,
             _ => continue,
         };
-        if matches!(tick, Tick::Cover(..)) {
-            s.cover_needed.notify_one();
-        }
+        // Every tick used a pool cell (real ticks discard one), so wake the
+        // builder after every tick, never only after cover.
+        s.cover_needed.notify_one();
         let purpose = tick.purpose();
         if write_cell(&mut streams, s.network.as_ref(), purpose, tick.cell()).await.is_err() {
             streams.remove(&purpose);

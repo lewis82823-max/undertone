@@ -40,3 +40,8 @@ overflow-checks = true
 panic = "abort"
 lto = true
 codegen-units = 1
+
+# Dependencies (crypto, Arti) optimized even in test builds, so tests run the
+# transport in a realistic regime: cover must be built faster than ticks use it.
+[profile.dev.package."*"]
+opt-level = 3

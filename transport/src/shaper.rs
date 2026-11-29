@@ -21,6 +21,11 @@
 //!   is a fresh one that says nothing. Cost: about one extra tick of latency.
 //!   (Found by the integration test's timing distinguisher; proved in
 //!   `tests::one_tick_hold_removes_the_inspection_paradox`.)
+//! * **Equal pool use per tick**: every tick, real or cover, uses up exactly one
+//!   prepared cover cell (a real tick discards one). So even on a device too slow
+//!   for its profile (counted in [`ShaperStats::starved`]), the ticks that get
+//!   skipped don't depend on what was sent. Found when the integration test ran
+//!   in an unoptimized build with about 28% of ticks starved.
 //! * **Equal work per tick**: cover envelopes are built *ahead of time* into a small
 //!   pool, so a tick sends a ready-made cell whether it's real or cover. Building
 //!   cover at tick time would make cover go out measurably later than real messages.
@@ -209,6 +214,21 @@ pub(crate) fn exponential<R: CryptoRngCore + ?Sized>(rng: &mut R, mean: Duration
     mean.mul_f64(x.min(8.0))
 }
 
+/// Local counters (never sent anywhere), for diagnostics and tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShaperStats {
+    /// Scheduled ticks.
+    pub ticks: u64,
+    /// Ticks that sent a real message.
+    pub real: u64,
+    /// Ticks that sent cover.
+    pub cover: u64,
+    /// Ticks that sent nothing because no cover was ready. Must stay 0: a device
+    /// that can't build cover as fast as the profile needs makes timing depend on
+    /// what was sent, so pick a slower profile.
+    pub starved: u64,
+}
+
 /// Queue + schedule + cover pool. Pure logic: the async driver calls it.
 pub struct Shaper {
     profile: TrafficProfile,
@@ -220,6 +240,7 @@ pub struct Shaper {
     /// Scheduled ticks so far (every call to `take_tick`).
     ticks: u64,
     hold: bool,
+    stats: ShaperStats,
 }
 
 /// Decay applied to destination weights on every real send (half-life ≈ 35 sends).
@@ -229,7 +250,7 @@ impl Shaper {
     /// New shaper. `max_queue` bounds the real messages held in memory while Tor
     /// is down. Beyond that, `enqueue` fails; nothing is ever sent another way.
     pub fn new(profile: TrafficProfile, max_queue: usize) -> Self {
-        Self { profile, queue: VecDeque::new(), max_queue, pool: VecDeque::new(), pool_target: 8, weights: HashMap::new(), ticks: 0, hold: true }
+        Self { profile, queue: VecDeque::new(), max_queue, pool: VecDeque::new(), pool_target: 8, weights: HashMap::new(), ticks: 0, hold: true, stats: ShaperStats::default() }
     }
 
     /// Current profile.
@@ -280,7 +301,9 @@ impl Shaper {
     /// happens if the device can't keep up with the profile's rate.
     pub fn take_tick(&mut self) -> Result<Option<Tick>, TransportError> {
         self.ticks += 1;
+        self.stats.ticks += 1;
         if self.pool.is_empty() {
+            self.stats.starved += 1;
             return Ok(None);
         }
         // One-tick hold: the first tick after queueing never carries the message.
@@ -288,9 +311,21 @@ impl Shaper {
         if eligible {
             let Some(out) = self.queue.pop_front() else { return Ok(None) };
             let cell = ClientCell::Put { mailbox: out.mailbox, envelope: out.envelope.clone() }.encode()?;
+            // A real tick uses up a cover cell too (discarded), so the pool drains
+            // by exactly one per tick whatever was sent. Otherwise, on a device
+            // that can't keep up, which ticks get skipped would depend on whether
+            // the previous ones were real or cover.
+            self.pool.pop_front();
+            self.stats.real += 1;
             return Ok(Some(Tick::Real(out, cell)));
         }
+        self.stats.cover += 1;
         Ok(self.pool.pop_front().map(|(c, p)| Tick::Cover(c, p)))
+    }
+
+    /// Local counters.
+    pub fn stats(&self) -> ShaperStats {
+        self.stats
     }
 
     /// Puts a real message back at the front after a failed send.
@@ -342,7 +377,7 @@ impl Shaper {
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
-    use rand_core::OsRng;
+    use rand_core::{OsRng, RngCore};
 
     fn contact() -> (Account, VerifiedRecipient) {
         let a = Account::generate_offline();
@@ -449,8 +484,11 @@ mod tests {
         while real_gaps.len() < 20_000 {
             t_tick += exponential(&mut OsRng, mean).as_secs_f64();
             while t_user < t_tick {
-                s.enqueue(Outgoing::new(bob.number(), Box::new([1u8; ENVELOPE_LEN]))).unwrap();
-                t_user += exponential(&mut OsRng, mean * 6).as_secs_f64();
+                // Bursts of 1-4 messages, as people really send them.
+                for _ in 0..(1 + OsRng.next_u32() % 4) {
+                    s.enqueue(Outgoing::new(bob.number(), Box::new([1u8; ENVELOPE_LEN]))).unwrap();
+                }
+                t_user += exponential(&mut OsRng, mean * 15).as_secs_f64();
             }
             while s.pool.len() < 2 {
                 s.pool.push_back(cover_cell.clone()); // content is irrelevant here; keep it fast
