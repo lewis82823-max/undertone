@@ -8,36 +8,36 @@
 
   /* ---------- trending boards ---------- */
   const BOARDS = [
-    ['Search & news', '🔎', [
+    ['Search & news', 'SE', [
       ['Google Trends: trending now', 'https://trends.google.com/trending', 'Live searches spiking by country'],
       ['Google News: top stories', 'https://news.google.com/', 'Headlines everyone is covering'],
       ['Exploding Topics', 'https://explodingtopics.com/', 'Topics growing before they peak'],
       ['Wikipedia most read', 'https://pageviews.wmcloud.org/topviews/', 'What people are looking up today'],
       ['Ground News', 'https://ground.news/', 'Big stories and who is covering them']
     ]],
-    ['X (Twitter)', '𝕏', [
+    ['X (Twitter)', 'X', [
       ['X Explore: trending', 'https://x.com/explore/tabs/trending', 'Official trending list (sign in)'],
       ['Trends24', 'https://trends24.in/', 'X trends by country, hour by hour'],
       ['GetDayTrends', 'https://getdaytrends.com/', 'X trends with tweet volumes']
     ]],
-    ['TikTok', '♪', [
+    ['TikTok', 'TT', [
       ['Creative Center: hashtags', 'https://ads.tiktok.com/business/creativecenter/trends/hashtag/pc/en', 'Fastest-growing hashtags'],
       ['Creative Center: songs', 'https://ads.tiktok.com/business/creativecenter/inspiration/popular/music/pc/en', 'Sounds going viral'],
       ['Exolyt', 'https://exolyt.com/', 'TikTok trend analytics']
     ]],
-    ['Video & music', '▶', [
+    ['Video & music', 'YT', [
       ['YouTube Charts', 'https://charts.youtube.com/', 'Top videos, songs and artists'],
       ['Twitch: live now', 'https://www.twitch.tv/directory', 'Biggest live streams'],
       ['Spotify Charts', 'https://charts.spotify.com/', 'Viral and top songs by country'],
       ['Social Blade', 'https://socialblade.com/', 'Channels growing fastest']
     ]],
-    ['Communities', '◉', [
+    ['Communities', 'CM', [
       ['Reddit: popular', 'https://www.reddit.com/r/popular/', 'Front page of the internet'],
       ['Bluesky: explore', 'https://bsky.app/search', 'Trending topics on Bluesky'],
       ['Telegram: top channels', 'https://tgstat.com/ratings/channels', 'Biggest and fastest-growing channels'],
       ['Know Your Meme', 'https://knowyourmeme.com/', 'Where memes came from']
     ]],
-    ['Tech', '⌘', [
+    ['Tech', 'DV', [
       ['GitHub trending', 'https://github.com/trending', 'Repos blowing up today'],
       ['Hacker News', 'https://news.ycombinator.com/', 'Tech stories on the rise'],
       ['Product Hunt', 'https://www.producthunt.com/', 'New products launching today'],
@@ -183,8 +183,7 @@
   /* ---------- render ---------- */
   const pane = $('#pane-viral');
   pane.innerHTML = `<div class="wrap">
-    <h1 class="ttl">Viral <span>what's spreading, and is it real?</span></h1>
-    <p class="lede">See what's trending across every major platform, follow any topic or hashtag everywhere at once, and check a viral post in minutes: when it was really posted, whether the picture is old, and whether it's already been debunked.</p>
+    <header class="sec-top"><h1 class="ttl"><i aria-hidden="true">03</i> Viral</h1><p class="lede">See what's trending across every major platform, follow any topic or hashtag everywhere at once, and check a viral post in minutes: when it was really posted, whether the picture is old, and whether it's already been debunked.</p></header>
 
     <div class="viral-top">
       <div class="card">

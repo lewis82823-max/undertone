@@ -1,5 +1,6 @@
 /* The Dark Side: Owner Console styles (on top of style.css). */
-body.admin{overflow:hidden}
+body.admin{display:flex;flex-direction:column;overflow:hidden}
+body.admin .brand-mark.sm{background:var(--green);color:var(--ink)}
 .pad{padding:16px}
 .mt{margin-top:22px!important}
 
@@ -7,7 +8,7 @@ body.admin{overflow:hidden}
 .lock{position:relative;z-index:2;flex:1;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 16px}
 .lock[hidden]{display:none}
 .lock-card{width:min(520px,100%);padding:28px}
-.lock-ic{display:grid;place-items:center;width:52px;height:52px;border-radius:16px;background:var(--grad);color:#00170d;box-shadow:0 10px 40px rgba(var(--acc-rgb),.35);margin-bottom:14px}
+.lock-ic{display:grid;place-items:center;width:52px;height:52px;border-radius:16px;background:var(--grad);color:#00170d;margin-bottom:14px}
 .lock h1{margin:0 0 8px;font:700 26px var(--head);color:#fff}
 .lock-foot{margin-top:16px;font-size:13px}
 .lock-foot a{color:var(--muted)}

@@ -1,12 +1,12 @@
 {
-  "name": "The Dark Side: OSINT toolkit",
+  "name": "The Dark Side: OSINT workstation",
   "short_name": "Dark Side",
-  "description": "Free OSINT toolkit: 455+ tools, one-box investigations, viral-post checks and in-browser forensics. No tracking.",
+  "description": "Free OSINT workstation: 455+ tools, live intelligence, a case board, in-browser forensics and viral-post verification. No tracking.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#02060a",
-  "theme_color": "#02060a",
+  "background_color": "#0a0c0b",
+  "theme_color": "#0a0c0b",
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },

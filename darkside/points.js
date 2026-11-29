@@ -24,6 +24,16 @@
     pwned: [5, 'Password checked', 10, true],
     perm: [5, 'Permutations generated', 15, true],
     coords: [3, 'Coordinates converted', 15, true],
+    bulk: [10, 'Bulk investigation', 10, true],
+    typo: [8, 'Lookalike domains checked', 10, true],
+    ela: [10, 'Error level analysis', 10, true],
+    frames: [10, 'Video frames extracted', 10, true],
+    docmeta: [10, 'Document metadata read', 10, true],
+    sun: [5, 'Sun position calculated', 10, true],
+    headers: [10, 'Email headers analysed', 10, true],
+    phone: [5, 'Phone number analysed', 10, true],
+    board_link: [3, 'Linked two items', 20, true],
+    report: [15, 'Case report printed', 3, false],
     case: [5, 'Case note added', 30, true],
     case_export: [10, 'Case exported', 5, false],
     mytool: [15, 'Tool added to My Tools', 10, true],
@@ -35,23 +45,27 @@
     [2000, 'Hunter'], [3200, 'Specialist'], [5000, 'Ghost'], [8000, 'Phantom'], [12000, 'Legend']
   ];
   const BADGES = [
-    ['first_blood', '🎯', 'First Lead', 'Run your first investigation', (s) => s.c.investigate >= 1, 15],
-    ['pivot_master', '🧭', 'Pivot Master', 'Run 25 investigations', (s) => s.c.investigate >= 25, 75],
-    ['polymath', '🧠', 'Polymath', 'Investigate 6 different kinds of target', (s) => (s.types || []).length >= 6, 60],
-    ['myth_buster', '🔍', 'Myth Buster', 'Check 5 viral posts or claims', (s) => s.c.viral_check >= 5, 50],
-    ['trendsetter', '📈', 'Trend Watcher', 'Track 5 trends', (s) => s.c.trend >= 5, 30],
-    ['geolocator', '📍', 'Geolocator', 'Find GPS coordinates hidden in a photo', (s) => s.flags.gps, 50],
-    ['code_breaker', '🔓', 'Code Breaker', 'Decode a hidden message', (s) => s.c.decode >= 1, 20],
-    ['ioc_hunter', '🧪', 'IOC Hunter', 'Extract indicators from a report', (s) => s.c.ioc >= 1, 20],
-    ['dorker', '🕳', 'Dorker', 'Run 10 Google dork searches', (s) => s.c.dork >= 10, 40],
-    ['collector', '⭐', 'Collector', 'Save 10 favourites', (s) => s.c.fav >= 10, 30],
-    ['explorer', '🗺', 'Explorer', 'Open tools from 10 different categories', (s) => (s.cats || []).length >= 10, 50],
-    ['toolsmith', '🛠', 'Toolsmith', 'Add a tool to My Tools', (s) => s.c.mytool >= 1, 25],
-    ['contributor', '🤝', 'Contributor', 'Suggest a tool to the site', (s) => s.c.suggest >= 1, 50],
-    ['case_closed', '📁', 'Case Closed', 'Export a case file', (s) => s.c.case_export >= 1, 30],
-    ['streak3', '🔥', 'On Fire', 'Visit 3 days in a row', (s) => s.streak.best >= 3, 30],
-    ['streak7', '⚡', 'Dedicated', 'Visit 7 days in a row', (s) => s.streak.best >= 7, 100],
-    ['night_owl', '🦉', 'Night Owl', 'Investigate between midnight and 4am', (s) => s.flags.night, 20]
+    ['first_blood', 'FL', 'First Lead', 'Run your first investigation', (s) => s.c.investigate >= 1, 15],
+    ['pivot_master', 'PM', 'Pivot Master', 'Run 25 investigations', (s) => s.c.investigate >= 25, 75],
+    ['polymath', 'PG', 'Polymath', 'Investigate 6 different kinds of target', (s) => (s.types || []).length >= 6, 60],
+    ['myth_buster', 'MB', 'Myth Buster', 'Check 5 viral posts or claims', (s) => s.c.viral_check >= 5, 50],
+    ['trendsetter', 'TW', 'Trend Watcher', 'Track 5 trends', (s) => s.c.trend >= 5, 30],
+    ['geolocator', 'GL', 'Geolocator', 'Find GPS coordinates hidden in a photo', (s) => s.flags.gps, 50],
+    ['code_breaker', 'CB', 'Code Breaker', 'Decode a hidden message', (s) => s.c.decode >= 1, 20],
+    ['ioc_hunter', 'IO', 'IOC Hunter', 'Extract indicators from a report', (s) => s.c.ioc >= 1, 20],
+    ['dorker', 'DK', 'Dorker', 'Run 10 Google dork searches', (s) => s.c.dork >= 10, 40],
+    ['collector', 'CL', 'Collector', 'Save 10 favourites', (s) => s.c.fav >= 10, 30],
+    ['explorer', 'EX', 'Explorer', 'Open tools from 10 different categories', (s) => (s.cats || []).length >= 10, 50],
+    ['toolsmith', 'TS', 'Toolsmith', 'Add a tool to My Tools', (s) => s.c.mytool >= 1, 25],
+    ['contributor', 'CT', 'Contributor', 'Suggest a tool to the site', (s) => s.c.suggest >= 1, 50],
+    ['case_closed', 'CC', 'Case Closed', 'Export a case file', (s) => s.c.case_export >= 1, 30],
+    ['streak3', '3D', 'On Fire', 'Visit 3 days in a row', (s) => s.streak.best >= 3, 30],
+    ['streak7', '7D', 'Dedicated', 'Visit 7 days in a row', (s) => s.streak.best >= 7, 100],
+    ['forensic', 'FX', 'Forensic Eye', 'Use error level analysis, frames or document metadata', (s) => (s.c.ela || 0) + (s.c.frames || 0) + (s.c.docmeta || 0) >= 1, 40],
+    ['phish_hunter', 'PH', 'Phish Hunter', 'Analyse email headers or lookalike domains', (s) => (s.c.headers || 0) + (s.c.typo || 0) >= 1, 40],
+    ['analyst_bulk', 'BK', 'Batch Analyst', 'Run a bulk investigation', (s) => (s.c.bulk || 0) >= 1, 30],
+    ['reporter', 'RP', 'Reporter', 'Print a case report', (s) => (s.c.report || 0) >= 1, 30],
+    ['night_owl', 'NO', 'Night Owl', 'Investigate between midnight and 4am', (s) => s.flags.night, 20]
   ];
 
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -104,7 +118,7 @@
         S.badges[id] = Date.now();
         S.xp += bonus;
         S.history.unshift([Date.now(), 'badge:' + id, bonus]);
-        setTimeout(() => DS.toast(`${icon} Badge unlocked: ${name} (+${bonus} XP)`), 700);
+        setTimeout(() => DS.toast(`Badge unlocked: ${name} (+${bonus} XP)`), 700);
       }
     }
   }
@@ -117,7 +131,7 @@
     S.streak.last = t;
     S.streak.best = Math.max(S.streak.best, S.streak.count);
     award('daily', null);
-    if (S.streak.count > 1) { const bonus = Math.min(20, S.streak.count * 2); S.xp += bonus; S.history.unshift([Date.now(), 'streak', bonus]); save(); paint(); setTimeout(() => DS.toast(`🔥 ${S.streak.count}-day streak! +${bonus} XP`), 1200); }
+    if (S.streak.count > 1) { const bonus = Math.min(20, S.streak.count * 2); S.xp += bonus; S.history.unshift([Date.now(), 'streak', bonus]); save(); paint(); setTimeout(() => DS.toast(`${S.streak.count}-day streak: +${bonus} XP`), 1200); }
   }
 
   /* ---------- UI ---------- */
@@ -166,7 +180,7 @@
         </div>
         <div class="rank-stats"><div><b>${S.streak.count}</b><span>day streak</span></div><div><b>${S.streak.best}</b><span>best streak</span></div><div><b>${S.c.investigate || 0}</b><span>investigations</span></div><div><b>${got}/${BADGES.length}</b><span>badges</span></div></div>
         <h3 class="sub0">Badges</h3>
-        <ul class="badges">${BADGES.map(([id, icon, name, how]) => `<li class="${S.badges[id] ? 'got' : ''}" title="${esc(how)}"><span aria-hidden="true">${S.badges[id] ? icon : '🔒'}</span><b>${esc(name)}</b><small>${esc(how)}</small></li>`).join('')}</ul>
+        <ul class="badges">${BADGES.map(([id, icon, name, how]) => `<li class="${S.badges[id] ? 'got' : ''}" title="${esc(how)}"><span aria-hidden="true">${esc(icon)}</span><b>${esc(name)}</b><small>${esc(how)}</small></li>`).join('')}</ul>
         <details><summary>How to earn XP</summary><ul class="earn">${earn.map(([, [xp, label, cap]]) => `<li><span>${esc(label)}</span><b>+${xp}</b><small>up to ${cap}× a day</small></li>`).join('')}<li><span>Daily streak bonus</span><b>+2/day</b><small>up to +20</small></li></ul>
         <p class="muted small">Repeating the same target doesn’t earn twice, and each action has a daily cap. Points are saved with your own data on this device${window.DS_AUTH && window.DS_AUTH.current() ? ' in your encrypted profile' : ''}. There’s no server, so there’s no public leaderboard.</p></details>
         <div class="btn-row"><button class="btn go" id="rankCard">Download rank card</button><button class="btn danger" id="rankReset">Reset my points</button></div>
@@ -187,19 +201,20 @@
     const A = `rgb(${cs.getPropertyValue('--acc-rgb').trim()})`, B = `rgb(${cs.getPropertyValue('--acc2-rgb').trim()})`;
     x.fillStyle = '#02060a'; x.fillRect(0, 0, 1200, 630);
     const g = x.createRadialGradient(1000, 0, 0, 1000, 0, 700); g.addColorStop(0, A.replace('rgb', 'rgba').replace(')', ',.25)')); g.addColorStop(1, 'transparent');
-    x.fillStyle = g; x.fillRect(0, 0, 1200, 630);
     x.strokeStyle = 'rgba(255,255,255,.05)';
     for (let i = 0; i < 1200; i += 48) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i, 630); x.stroke(); }
     for (let i = 0; i < 630; i += 48) { x.beginPath(); x.moveTo(0, i); x.lineTo(1200, i); x.stroke(); }
     const lg = x.createLinearGradient(0, 0, 1200, 0); lg.addColorStop(0, A); lg.addColorStop(1, B);
-    x.fillStyle = lg; x.font = '700 34px "Space Grotesk", sans-serif'; x.fillText((cfg.site && cfg.site.name) || 'The Dark Side', 80, 100);
-    x.fillStyle = '#fff'; x.font = '700 96px "Space Grotesk", sans-serif'; x.fillText(p.name, 80, 290);
-    x.fillStyle = 'rgba(232,255,243,.7)'; x.font = '500 34px Inter, sans-serif'; x.fillText(`Level ${p.level} · ${S.xp.toLocaleString()} XP · ${Object.keys(S.badges).length} badges · best streak ${S.streak.best}`, 80, 350);
+    x.fillStyle = A; x.font = '700 34px "IBM Plex Sans Condensed", sans-serif'; x.fillText((cfg.site && cfg.site.name) || 'The Dark Side', 80, 100);
+    x.fillStyle = '#fff'; x.font = '700 96px "IBM Plex Sans Condensed", sans-serif'; x.fillText(p.name, 80, 290);
+    x.fillStyle = 'rgba(232,255,243,.7)'; x.font = '500 30px "IBM Plex Mono", monospace'; x.fillText(`Level ${p.level} · ${S.xp.toLocaleString()} XP · ${Object.keys(S.badges).length} badges · best streak ${S.streak.best}`, 80, 350);
     x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(80, 400, 1040, 18);
-    x.fillStyle = lg; x.fillRect(80, 400, 1040 * p.pct, 18);
-    x.font = '56px sans-serif'; let bx = 80;
-    BADGES.filter((b) => S.badges[b[0]]).slice(0, 14).forEach((b) => { x.fillText(b[1], bx, 520); bx += 74; });
-    x.fillStyle = 'rgba(232,255,243,.45)'; x.font = '500 24px Inter, sans-serif'; x.fillText('OSINT rank card', 80, 590);
+    x.fillStyle = A; x.fillRect(80, 400, 1040 * p.pct, 18);
+    let bx = 80;
+    x.font = '600 22px "IBM Plex Mono", monospace'; x.textAlign = 'center';
+    BADGES.filter((b) => S.badges[b[0]]).slice(0, 14).forEach((b) => { x.strokeStyle = A; x.lineWidth = 2; x.strokeRect(bx, 470, 60, 60); x.fillStyle = A; x.fillText(b[1], bx + 30, 508); bx += 74; });
+    x.textAlign = 'left';
+    x.fillStyle = 'rgba(232,255,243,.45)'; x.font = '500 22px "IBM Plex Mono", monospace'; x.fillText('OSINT rank card', 80, 590);
     c.toBlob((blob) => {
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'dark-side-rank.png'; a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);

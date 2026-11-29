@@ -464,9 +464,14 @@
       </div>` +
       (f.length ? `<dl class="facts">${f.map(([k, val]) => `<div><dt>${esc(k)}</dt><dd>${esc(val)}</dd></div>`).join('')}</dl>` : '') +
       (pv.length ? `<div class="pivots"><span class="muted small">Pivot to:</span>${pv.map(([t, val]) => `<button class="chip" data-pivot-type="${t}" data-pivot="${esc(val)}">${esc(TYPE_LABEL[t])}: <b>${esc(val)}</b></button>`).join('')}</div>` : '') +
-      `<div class="groups">${groups.map((g, gi) => `<div class="card grp"><div class="grp-head"><h2>${esc(g.name)}</h2><button class="link-btn" data-open="${gi}" title="Your browser may ask to allow pop-ups">Open all ${g.links.length}</button></div>` +
+      `<div id="liveMount"></div><h2 class="sub">Search the web · ${total} ready-made searches</h2><div class="groups">${groups.map((g, gi) => `<div class="card grp"><div class="grp-head"><h2>${esc(g.name)}</h2><button class="link-btn" data-open="${gi}" title="Your browser may ask to allow pop-ups">Open all ${g.links.length}</button></div>` +
         `<ul>${g.links.map(([n, u]) => { let h = ''; try { h = new URL(u).hostname.replace(/^www\./, ''); } catch (e) { /* ignore */ } return `<li><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(n)}<span>${esc(h)}</span></a></li>`; }).join('')}</ul></div>`).join('')}</div>`;
     out._groups = groups;
+    if (DS.live) DS.live(type, v, out.querySelector('#liveMount'));
+    try {
+      const rec = (DS.store.get('recent', []) || []).filter((r) => !(r.v === v && r.t === type));
+      rec.unshift({ v, t: type, at: Date.now() }); DS.store.set('recent', rec.slice(0, 15));
+    } catch (e) { /* ignore */ }
     if (DS.award) DS.award('investigate', type + ':' + v, { type });
     $('#invType').value = forced || 'auto';
     $('#invType').options[0].textContent = 'Auto: ' + TYPE_LABEL[detect(v0)];

@@ -20,15 +20,14 @@
   };
 
   /* ---------- modes ---------- */
-  const MODES = ['directory', 'investigate', 'viral', 'toolkit', 'case'];
+  const MODES = ['home', 'directory', 'investigate', 'viral', 'toolkit', 'case'];
   let mode = null;
   function setMode(m, keepHash) {
-    if (!MODES.includes(m) || !document.querySelector(`[data-pane="${m}"]:not([data-disabled])`)) m = 'directory';
+    if (!MODES.includes(m) || !document.querySelector(`[data-pane="${m}"]:not([data-disabled])`)) m = 'home';
     const changed = m !== mode;
     mode = m;
     document.querySelectorAll('.pane').forEach((p) => { p.hidden = p.dataset.pane !== m; });
     document.querySelectorAll('.tab-list [data-mode]').forEach((a) => {
-      a.setAttribute('aria-selected', a.dataset.mode === m);
       if (a.dataset.mode === m) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
     $('#dirTools').hidden = m !== 'directory';
@@ -48,7 +47,7 @@
       return;
     }
     if (h.startsWith('toolkit/')) { setMode('toolkit', true); DS.openKit(h.split('/')[1]); return; }
-    setMode(h || 'directory', true);
+    setMode(h || 'home', true);
   }
   window.addEventListener('hashchange', route);
   document.querySelector('.tab-list').addEventListener('click', (e) => {
@@ -72,8 +71,10 @@
   chip.onclick = () => DS.investigate(chip.dataset.v);
 
   /* ---------- case notes ---------- */
-  const empty = () => ({ name: '', notes: '', targets: [] });
+  const empty = () => ({ name: '', notes: '', targets: [], links: [], pos: {} });
   let kase = Object.assign(empty(), DS.store.get('case', {}));
+  if (!Array.isArray(kase.links)) kase.links = [];
+  if (!kase.pos || typeof kase.pos !== 'object') kase.pos = {};
   const saveCase = () => {
     DS.store.set('case', kase);
     const n = kase.targets.length;
@@ -97,10 +98,18 @@
       <time>${new Date(t.t).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</time>
       <button class="x" data-del="${i}" aria-label="Remove">✕</button></li>`).join('')
       : '<li class="muted">Nothing yet.</li>';
+    if (DS.onCaseChange) DS.onCaseChange();
   }
+  // shared with board.js
+  DS.caseData = () => kase;
+  DS.caseSave = () => saveCase();
   $('#caseTargets').addEventListener('click', (e) => {
     const d = e.target.closest('[data-del]');
-    if (d) { kase.targets.splice(+d.dataset.del, 1); saveCase(); renderCase(); return; }
+    if (d) {
+      const gone = kase.targets.splice(+d.dataset.del, 1)[0];
+      if (gone) { kase.links = kase.links.filter((l) => l[0] !== gone.v && l[1] !== gone.v); delete kase.pos[gone.v]; }
+      saveCase(); renderCase(); return;
+    }
     const b = e.target.closest('[data-i]');
     if (b) { const t = kase.targets[+b.dataset.i]; DS.investigate(t.v, t.type); }
   });
@@ -130,6 +139,7 @@
   function caseMd() {
     return `# ${kase.name || 'Untitled case'}\n\nExported ${new Date().toISOString()} from The Dark Side\n\n## Targets & findings\n\n` +
       (kase.targets.map((t) => `- **${LABEL(t.type)}**: ${t.v} _(added ${new Date(t.t).toISOString()})_`).join('\n') || '_None_') +
+      (kase.links.length ? `\n\n## Links\n\n${kase.links.map((l) => `- ${l[0]} → ${l[1]}${l[2] ? ` (${l[2]})` : ''}`).join('\n')}` : '') +
       `\n\n## Notes\n\n${kase.notes || '_None_'}\n`;
   }
   $('#caseCopy').onclick = () => DS.copy(caseMd(), 'Case copied');
