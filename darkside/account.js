@@ -57,7 +57,7 @@
     const memNote = CONSENT.memoryAllowed() ? '' : ' (you have Memory cookies off, so this is the only way your work is kept)';
     dlg.innerHTML = `<div class="dlg-head"><h2>${tab === 'signin' ? 'Sign in' : 'Create a profile'}</h2><button class="btn icon" data-close aria-label="Close">✕</button></div>
       <div class="dlg-body">
-        <div class="seg wide" role="tablist"><button type="button" data-tab="signin" aria-selected="${tab === 'signin'}">Sign in</button><button type="button" data-tab="create" aria-selected="${tab === 'create'}">Create profile</button></div>
+        <div class="seg wide" role="tablist"><button type="button" role="tab" data-tab="signin" aria-selected="${tab === 'signin'}">Sign in</button><button type="button" role="tab" data-tab="create" aria-selected="${tab === 'create'}">Create profile</button></div>
         ${tab === 'signin' ? `
         <form id="authForm" class="stack">
           ${list.length ? `<div class="prof-list">${list.map((p) => `<button type="button" class="prof" data-name="${esc(p.name)}"><span class="avatar">${esc(initials(p.name))}</span>${esc(p.name)}</button>`).join('')}</div>` : ''}

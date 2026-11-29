@@ -233,7 +233,7 @@
   /* ---------- site config (edited by the owner in admin.html) ---------- */
   const DEFAULT_CONFIG = {
     site: {}, announcement: { on: false }, maintenance: { on: false },
-    features: { investigate: true, viral: true, toolkit: true, case: true, profiles: true, background: true },
+    features: { investigate: true, viral: true, toolkit: true, case: true, profiles: true, background: true, points: true, mytools: true, customise: true },
     appearance: { defaultView: 'auto' }
   };
   const isOwnerDevice = !!ls.get('dsx.admin');
@@ -301,8 +301,29 @@
     return true;
   }
 
+  /* ---------- visitor preferences (Customise panel) ---------- */
+  const PREF_DEFAULTS = { theme: 'site', a: '#00ff88', b: '#33e1ff', size: 'm', font: 'modern', contrast: false, density: 'comfy', motion: 'full', start: '', hide: [] };
+  const THEMES = { matrix: ['#00ff88', '#33e1ff'], toxic: ['#a3ff12', '#00ffd5'], emerald: ['#10b981', '#a3e635'], ice: ['#38bdf8', '#818cf8'], neon: ['#c084fc', '#f472b6'], ember: ['#ff5f45', '#ffb020'], mono: ['#e5e7eb', '#9ca3af'] };
+  function getPrefs() { const p = store.get('prefs', {}); return Object.assign({}, PREF_DEFAULTS, p && typeof p === 'object' ? p : {}); }
+  function applyPrefs(p) {
+    const html = document.documentElement, cl = html.classList;
+    ['fs-s', 'fs-l', 'fs-xl', 'font-mono', 'font-legible', 'hc', 'compact', 'calm'].forEach((c) => cl.remove(c));
+    if (p.size !== 'm') cl.add('fs-' + p.size);
+    if (p.font === 'mono') cl.add('font-mono');
+    if (p.font === 'legible') cl.add('font-legible');
+    if (p.contrast) cl.add('hc');
+    if (p.density === 'compact') cl.add('compact');
+    if (p.motion === 'reduced') cl.add('calm');
+    const cfg = window.DS_CONFIG || { appearance: {} };
+    const pair = p.theme === 'custom' ? [p.a, p.b] : THEMES[p.theme] || [cfg.appearance.accent, cfg.appearance.accent2];
+    const a = hexRgb(pair[0]) || '0,255,136', b = hexRgb(pair[1]) || '51,225,255';
+    html.style.setProperty('--acc-rgb', a); html.style.setProperty('--acc2-rgb', b);
+    document.querySelectorAll('.tab-list [data-mode]').forEach((t) => { t.hidden = (p.hide || []).includes(t.dataset.mode); });
+  }
+  window.DS_PREFS = { get: getPrefs, set(p) { store.set('prefs', p); applyPrefs(p); }, apply: applyPrefs, THEMES, DEFAULTS: PREF_DEFAULTS };
+
   /* ---------- load the app ---------- */
-  const SCRIPTS = ['app.js', 'investigate.js', 'viral.js', 'toolkit.js', 'shell.js', 'account.js'];
+  const SCRIPTS = ['app.js', 'investigate.js', 'viral.js', 'toolkit.js', 'shell.js', 'mytools.js', 'points.js', 'customise.js', 'account.js'];
   const load = (src) => new Promise((res, rej) => {
     const s = document.createElement('script');
     s.src = src; s.onload = res; s.onerror = () => rej(new Error('Failed to load ' + src));
@@ -313,6 +334,7 @@
     .then((cfg) => { run = applyConfig(cfg); })
     .then(() => (run && window.crypto && crypto.subtle ? restore() : null))
     .catch(() => {})
+    .then(() => { if (run) { try { applyPrefs(getPrefs()); } catch (e) { /* ignore bad prefs */ } } })
     .then(() => (run ? SCRIPTS.reduce((p, s) => p.then(() => load(s)), Promise.resolve()) : null))
     .catch((e) => { document.body.insertAdjacentHTML('beforeend', `<p style="position:fixed;bottom:60px;left:16px;color:#ff6b81">${e.message}</p>`); });
 })();

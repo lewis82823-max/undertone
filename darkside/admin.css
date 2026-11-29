@@ -111,3 +111,11 @@ input[type=color]{height:44px;padding:4px;cursor:pointer}
   .pubbar{flex-wrap:wrap}
   .pubbar span{width:100%}
 }
+
+/* suggestions */
+.sug-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:4px}
+.sug-h b{color:#fff;font-size:16px}
+.sug-link{color:var(--green);overflow-wrap:anywhere;font-size:13.5px}
+.inline{display:inline-block}
+.sr-only{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.side-nav .badge{margin-left:6px}

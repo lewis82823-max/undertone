@@ -83,6 +83,7 @@
     if (!value) return;
     if (kase.targets.some((t) => t.v === value)) return;
     kase.targets.push({ v: value, type: type || 'note', t: Date.now() });
+    if (DS.award) DS.award('case', value);
     saveCase();
     if (mode === 'case') renderCase();
   };
@@ -133,6 +134,7 @@
   }
   $('#caseCopy').onclick = () => DS.copy(caseMd(), 'Case copied');
   $('#caseExport').onclick = () => {
+    if (DS.award) DS.award('case_export', null);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([caseMd()], { type: 'text/markdown' }));
     a.download = (kase.name || 'case').replace(/[^\w-]+/g, '-').toLowerCase() + '.md';

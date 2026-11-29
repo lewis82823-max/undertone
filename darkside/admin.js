@@ -135,7 +135,7 @@
           <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub → New fine-grained token</a>, signed in as the site owner.</li>
           <li>Name it <code>Dark Side admin</code> and pick an expiry (90 days is a good balance).</li>
           <li><b>Repository access</b>: “Only select repositories” → <code>${esc(guessRepo().split('/')[1])}</code>.</li>
-          <li><b>Permissions</b> → Repository: <b>Contents: Read and write</b> and <b>Actions: Read-only</b>.</li>
+          <li><b>Permissions</b> → Repository: <b>Contents: Read and write</b>, <b>Issues: Read and write</b> (for visitors' tool suggestions) and <b>Actions: Read-only</b>.</li>
           <li>Generate, copy the token, and paste it below.</li>
         </ol>
         <form id="setupF" class="stack">
@@ -222,10 +222,11 @@
     S.dataSaved = genData(S.data);
     applyAccent();
     route();
+    loadSuggestions().then((l) => updateSugCount(l.length)).catch(() => {});
   }
 
   /* ---------- navigation ---------- */
-  const SECS = ['dashboard', 'announcement', 'maintenance', 'site', 'features', 'appearance', 'directory', 'history', 'security'];
+  const SECS = ['dashboard', 'announcement', 'maintenance', 'site', 'features', 'appearance', 'directory', 'suggestions', 'history', 'security'];
   function route() {
     if (!TOKEN) return;
     const s = location.hash.slice(1);
@@ -325,10 +326,10 @@
           <label class="check end"><input type="checkbox" data-bind="announcement.dismissible" data-default="on"> Visitors can close it</label>
         </div>
       </section>
-      <h3 class="sub">Preview</h3><div class="preview" id="annPrev"></div>`;
+      <h2 class="sub">Preview</h2><div class="preview" id="annPrev"></div>`;
     const prev = () => {
       const a = S.cfg.announcement;
-      $('#annPrev').innerHTML = a.text ? `<div class="announce ${esc(a.style || 'info')}"><span>${esc(a.text)}</span>${a.link ? `<a href="#" onclick="return false">${esc(a.linkText || 'Learn more')}</a>` : ''}${a.dismissible !== false ? '<button class="ann-x" tabindex="-1">✕</button>' : ''}</div>` : '<p class="muted pad">Type a message to see it here.</p>';
+      $('#annPrev').innerHTML = a.text ? `<div class="announce ${esc(a.style || 'info')}"><span>${esc(a.text)}</span>${a.link ? `<u>${esc(a.linkText || 'Learn more')}</u>` : ''}${a.dismissible !== false ? '<button class="ann-x" tabindex="-1">✕</button>' : ''}</div>` : '<p class="muted pad">Type a message to see it here.</p>';
     };
     m._onchange = prev; bind(m); prev();
   };
@@ -340,7 +341,7 @@
         ${tog('maintenance.on', 'Maintenance mode', 'Visitors see only the message below instead of the site.', 'off')}
         <label><span>Message for visitors</span><textarea data-bind="maintenance.message" maxlength="300" class="short-ta"></textarea></label>
       </section>
-      <h3 class="sub">What visitors will see</h3><div class="preview"><div class="maint mini"><h1>${esc(S.cfg.site.name || 'The Dark Side')}</h1><p id="mPrev"></p></div></div>`;
+      <h2 class="sub">What visitors will see</h2><div class="preview"><div class="maint mini"><h1>${esc(S.cfg.site.name || 'The Dark Side')}</h1><p id="mPrev"></p></div></div>`;
     m._onchange = () => { $('#mPrev').textContent = S.cfg.maintenance.message || ''; };
     bind(m); m._onchange();
   };
@@ -353,8 +354,9 @@
         <label><span>Browser tab title</span><input data-bind="site.title" maxlength="70" data-default="The Dark Side"></label>
         <label><span>Search description <em id="dCount" class="muted"></em></span><textarea data-bind="site.description" maxlength="300" class="short-ta"></textarea></label>
         <label><span>Footer text</span><textarea data-bind="site.footer" maxlength="400" class="short-ta"></textarea></label>
+        <label><span>GitHub repository for tool suggestions (owner/name)</span><input data-bind="site.repo" placeholder="${esc(REPO)}" spellcheck="false" pattern="[\w.-]+/[\w.-]+"></label>
       </section>
-      <h3 class="sub">Search result preview</h3>
+      <h2 class="sub">Search result preview</h2>
       <div class="serp card"><span class="serp-url">${esc(new URL('./', location.href).href)}</span><b id="sT"></b><p id="sD"></p></div>`;
     m._onchange = () => {
       const s = S.cfg.site;
@@ -375,6 +377,9 @@
         ${tog('features.case', 'Case notes tab', 'Visitors’ private investigation notebook.')}
         ${tog('features.profiles', 'Visitor sign-in (profiles)', 'Encrypted on-device profiles for visitors. Existing profiles stay on their devices.')}
         ${tog('features.background', 'Animated background', 'The moving network behind the site.')}
+        ${tog('features.points', 'Points, ranks & badges', 'Visitors earn XP for investigative work, rank up and unlock badges.')}
+        ${tog('features.mytools', 'My Tools', 'Visitors can add their own tools to the directory and suggest them to you.')}
+        ${tog('features.customise', 'Customise panel', 'Visitors can pick their own colours, text size, font, contrast and layout.')}
         <label><span>Default directory view for new visitors</span><select data-bind="appearance.defaultView" data-default="auto"><option value="auto">Automatic (tree on desktop, list on phones)</option><option value="tree">Always tree</option><option value="list">Always list</option></select></label>
       </section>`;
     bind(m);
@@ -397,7 +402,7 @@
           <label><span>Second accent</span><input type="color" data-bind="appearance.accent2" data-default="#33e1ff"></label>
         </div>
       </section>
-      <h3 class="sub">Preview</h3>
+      <h2 class="sub">Preview</h2>
       <div class="preview pad"><div class="btn-row"><button class="btn go">Primary button</button><button class="btn">Button</button><span class="type-pill">Domain</span><span class="flag">T</span><span class="chip">#trending</span></div><h2 class="ttl" style="margin-top:14px">The Dark Side</h2></div>`;
     m._onchange = applyAccent;
     bind(m);
@@ -503,6 +508,69 @@
     if (b.classList.contains('br')) { if (openDirs.has(key)) openDirs.delete(key); else openDirs.add(key); }
     drawList(); drawForm();
   });
+
+  /* --- visitor tool suggestions (GitHub issues titled "[Tool suggestion] …") --- */
+  const SUG = '[Tool suggestion]';
+  function parseSuggestion(issue) {
+    const f = (label) => { const m = (issue.body || '').match(new RegExp('\\*\\*' + label + ':\\*\\*\\s*(.+)')); return m ? m[1].trim() : ''; };
+    const tags = f('Tags');
+    return { num: issue.number, url: issue.html_url, by: issue.user ? issue.user.login : '', when: issue.created_at,
+      name: f('Tool name') || issue.title.replace(SUG, '').trim(), link: f('Link'), cat: f('Category'), desc: f('What it does').replace(/^-$/, ''), flags: /^[TDRM]+$/.test(tags) ? tags : '' };
+  }
+  async function loadSuggestions() {
+    const list = await gh(`/repos/${REPO}/issues?state=open&per_page=50`);
+    return list.filter((i) => !i.pull_request && (i.title || '').startsWith(SUG)).map(parseSuggestion);
+  }
+  RENDER.suggestions = () => {
+    const m = $('#main');
+    m.innerHTML = head('Suggestions', 'Tools that visitors have suggested from the My Tools panel. Add the good ones to the directory in one click.') + '<div id="sugList"><p class="muted">Loading…</p></div>';
+    const cats = S.data[1].filter((c) => Array.isArray(c[1])).map((c, i) => [i, c[0]]);
+    const draw = (items) => {
+      updateSugCount(items.length);
+      $('#sugList').innerHTML = items.length ? items.map((t) => {
+        const known = cats.find(([, n]) => n.toLowerCase() === (t.cat || '').toLowerCase());
+        const safe = /^https?:\/\//i.test(t.link);
+        return `<section class="card sug" data-num="${t.num}">
+          <div class="sug-h"><b>${esc(t.name)}</b>${t.flags ? [...t.flags].map((x) => `<span class="flag">${esc(x)}</span>`).join('') : ''}<span class="muted small">#${t.num} · @${esc(t.by)} · ${ago(t.when)}</span></div>
+          ${safe ? `<a class="sug-link" href="${esc(t.link)}" target="_blank" rel="noopener noreferrer nofollow">${esc(t.link)} ↗</a>` : `<p class="warn small">No valid link given (“${esc(t.link)}”).</p>`}
+          ${t.desc ? `<p class="muted">${esc(t.desc)}</p>` : ''}
+          <div class="btn-row"><label class="inline"><span class="sr-only">Category</span><select data-cat>${cats.map(([i, n]) => `<option value="${i}" ${known && known[0] === i ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+            <button class="btn go sm" data-accept ${safe ? '' : 'disabled'}>Add to directory</button>
+            <button class="btn sm" data-reject>Decline &amp; close</button>
+            <a class="link-btn" href="${esc(t.url)}" target="_blank" rel="noopener">View on GitHub</a></div>
+        </section>`;
+      }).join('') : '<section class="card"><p class="muted">No open suggestions. Visitors can suggest tools from <b>+ My tools</b> on the site.</p></section>';
+      $('#sugList')._items = items;
+    };
+    loadSuggestions().then(draw).catch((e) => {
+      $('#sugList').innerHTML = `<section class="card"><p class="warn">${e.status === 403 ? 'Your token can’t read issues. Replace it in Security with one that has “Issues: Read and write”.' : esc(e.message)}</p></section>`;
+    });
+    m.onclick = async (e) => {
+      const card = e.target.closest('.sug');
+      if (!card) return;
+      const t = ($('#sugList')._items || []).find((x) => String(x.num) === card.dataset.num);
+      if (!t) return;
+      const close = async (comment) => {
+        try {
+          await gh(`/repos/${REPO}/issues/${t.num}/comments`, { method: 'POST', body: { body: comment } });
+          await gh(`/repos/${REPO}/issues/${t.num}`, { method: 'PATCH', body: { state: 'closed', state_reason: comment.startsWith('Added') ? 'completed' : 'not_planned' } });
+          return true;
+        } catch (ex) { toast(ex.status === 403 ? 'Couldn’t close the issue: the token needs “Issues: Read and write”.' : ex.message); return false; }
+      };
+      if (e.target.closest('[data-accept]')) {
+        const ci = +card.querySelector('[data-cat]').value, cat = S.data[1][ci];
+        cat[1].push([t.name, t.link, t.flags, t.desc]);
+        refreshBar();
+        card.remove();
+        toast(`Added to ${cat[0]}. Press Publish to put it live.`);
+        if (await close(`Added to **${cat[0]}** in the directory. Thanks for the suggestion!`)) updateSugCount(document.querySelectorAll('.sug').length);
+      }
+      if (e.target.closest('[data-reject]') && confirm(`Decline “${t.name}” and close the suggestion?`)) {
+        if (await close('Thanks for the suggestion. It isn’t being added to the directory this time.')) { card.remove(); updateSugCount(document.querySelectorAll('.sug').length); }
+      }
+    };
+  };
+  function updateSugCount(n) { const b = $('#sugCount'); b.hidden = !n; b.textContent = n; }
 
   RENDER.history = () => {
     const m = $('#main');
