@@ -224,6 +224,9 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Tor's own status line (why it's stuck, if it is).
+    func torStatusText() -> String { engine?.torStatusText() ?? "Not started." }
+
     // MARK: Owner
 
     func ownerKey() -> String? { try? engine?.ownerKey() }

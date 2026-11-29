@@ -116,6 +116,12 @@ impl<R: Runtime> TorNetwork<R> {
         self.client.bootstrap().await.map_err(|_| TransportError::NotConnected)
     }
 
+    /// Arti's own description of where bootstrap is, and why it's stuck if it
+    /// is (e.g. can't reach the network, clock wrong). For a diagnostics screen.
+    pub fn status_text(&self) -> String {
+        self.client.bootstrap_status().to_string()
+    }
+
     /// Bootstrap progress, 0.0–1.0, for the UI.
     pub fn progress(&self) -> f32 {
         self.client.bootstrap_status().as_frac()

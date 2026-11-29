@@ -7,6 +7,7 @@ struct ChatsView: View {
     @State private var adding = false
     @State private var showOwner = false
     @State private var showOwnerSetup = false
+    @State private var torInfo: String?
 
     private var shown: [ContactInfo] {
         search.isEmpty ? model.contacts : model.contacts.filter { $0.name.localizedCaseInsensitiveContains(search) }
@@ -42,7 +43,11 @@ struct ChatsView: View {
         .navigationTitle("Chats")
         .navigationDestination(for: ContactInfo.self) { ConversationView(contact: $0) }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { TorPill(state: model.tor) }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { torInfo = model.torStatusText() } label: { TorPill(state: model.tor) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Shows Tor's status details")
+            }
             if model.isOwner {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showOwner = true } label: { Image(systemName: "crown") }.accessibilityLabel("Owner")
@@ -69,6 +74,12 @@ struct ChatsView: View {
             }
         }
         .sheet(isPresented: $adding) { AddContactView().environmentObject(model) }
+        .alert("Tor status", isPresented: Binding(get: { torInfo != nil }, set: { if !$0 { torInfo = nil } })) {
+            Button("Refresh") { torInfo = model.torStatusText() }
+            Button("OK", role: .cancel) { torInfo = nil }
+        } message: {
+            Text(torInfo ?? "")
+        }
         .sheet(isPresented: $showOwner) { OwnerView().environmentObject(model) }
         .sheet(isPresented: $showOwnerSetup) { OwnerSetupView().environmentObject(model) }
     }

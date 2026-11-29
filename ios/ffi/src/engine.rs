@@ -147,6 +147,7 @@ struct Unlocked {
 
 struct Net {
     transport: Transport<TorNetwork>,
+    network: Arc<TorNetwork>,
 }
 
 /// The Undertone engine.
@@ -359,6 +360,15 @@ impl Engine {
         out
     }
 
+    /// Tor's own status line, e.g. "Stuck at 85%: …" with the reason. For the
+    /// screen shown when the Tor pill is tapped.
+    pub fn tor_status_text(&self) -> String {
+        match guard(&self.net).as_ref() {
+            Some(n) => n.network.status_text(),
+            None => "Tor isn't running (the app is locked, or no relay address was built in).".into(),
+        }
+    }
+
     /// The current traffic mode.
     pub fn traffic_mode(&self) -> TrafficMode {
         *guard(&self.mode)
@@ -514,7 +524,7 @@ impl Engine {
         let (transport, mut incoming) =
             Transport::start(network.clone(), account, contacts, self.traffic_mode().profile(), MAX_QUEUE).map_err(|_| UndertoneError::Internal)?;
         transport.set_publisher(Arc::new(Publisher { state: self.state.clone() }));
-        let net = Arc::new(Net { transport });
+        let net = Arc::new(Net { transport, network: network.clone() });
         *guard(&self.net) = Some(net.clone());
 
         let listener = self.listener.clone();
