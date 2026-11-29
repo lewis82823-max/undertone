@@ -97,6 +97,7 @@ macro_rules! ml_kem_variant {
                     Ok(Self(pk))
                 }
 
+                #[allow(dead_code)] // only the 1024 variant needs it today
                 pub(crate) fn as_bytes(&self) -> &[u8; PUBLIC_KEY_LEN] {
                     self.0.as_slice()
                 }

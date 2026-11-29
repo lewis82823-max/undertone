@@ -10,14 +10,22 @@
 //! * [`sealed_sender`]: hybrid post-quantum (X25519 + ML-KEM-768) Sealed Sender
 //!   envelopes of a fixed size, so the server learns neither the sender nor the
 //!   message length.
+//! * [`prekeys`]: signed X25519 and ML-KEM-1024 prekeys, bundles, key store.
+//! * [`pqxdh`]: post-quantum session setup (PQXDH, transcript-bound).
+//! * [`session`]: PQXDH + Double Ratchet sessions that fit in one envelope.
 //!
 //! Primitives: Ed25519 (ed25519-dalek), X25519 (x25519-dalek), ML-KEM-768/1024
 //! (FIPS 203, formally verified libcrux), HKDF-SHA-256, ChaCha20-Poly1305 (RFC 8439).
 #![forbid(unsafe_code)]
 
 pub mod account;
+mod codec;
 mod error;
 mod kem;
+pub mod pqxdh;
+pub mod prekeys;
+mod ratchet;
 pub mod sealed_sender;
+pub mod session;
 
 pub use error::Error;

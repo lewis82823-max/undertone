@@ -308,6 +308,30 @@ impl fmt::Debug for SignedKemPublicKey {
     }
 }
 
+/// `context ‖ 0x00 ‖ message`: what [`Account::sign`] actually signs. Contexts are
+/// fixed ASCII labels without NUL bytes, so the encoding is unambiguous.
+pub(crate) fn domain_message(context: &[u8], message: &[u8]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(context.len() + 1 + message.len());
+    m.extend_from_slice(context);
+    m.push(0);
+    m.extend_from_slice(message);
+    m
+}
+
+/// Verifies a signature made with [`Account::sign`] (strict Ed25519: rejects
+/// malleable signatures and small-order keys).
+pub(crate) fn verify_domain(
+    identity: &PublicIdentity,
+    context: &[u8],
+    message: &[u8],
+    signature: &Signature,
+) -> Result<(), Error> {
+    identity
+        .signing
+        .verify_strict(&domain_message(context, message), signature)
+        .map_err(|_| Error::BadSignature)
+}
+
 /// The message an identity signs to publish its KEM key. Binds the key to the
 /// account number and to the X25519 identity key.
 pub(crate) fn kem_signature_message(owner: &PublicIdentity, kem_key: &[u8]) -> Vec<u8> {
@@ -399,11 +423,7 @@ impl Account {
     /// Signs arbitrary bytes with the identity key, under a caller-supplied
     /// domain-separation context (e.g. mailbox login challenges).
     pub fn sign(&self, context: &'static [u8], message: &[u8]) -> Signature {
-        let mut m = Vec::with_capacity(context.len() + 1 + message.len());
-        m.extend_from_slice(context);
-        m.push(0);
-        m.extend_from_slice(message);
-        self.signing.sign(&m)
+        self.signing.sign(&domain_message(context, message))
     }
 
     /// Exports every secret as a fixed 140-byte buffer, for storing in the

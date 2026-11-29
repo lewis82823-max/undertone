@@ -943,6 +943,7 @@ dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
  "hkdf",
+ "hmac",
  "libcrux-ml-kem",
  "rand_core 0.6.4",
  "sha2",

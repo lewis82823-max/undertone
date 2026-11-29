@@ -29,4 +29,17 @@ pub enum Error {
     /// A textual account number was not exactly 16 decimal digits.
     #[error("account numbers are exactly 16 digits")]
     InvalidAccountNumber,
+    /// A prekey bundle belongs to someone other than the contact it was fetched for.
+    #[error("prekey bundle does not belong to this contact")]
+    IdentityMismatch,
+    /// A first message referred to a prekey this device doesn't have (already used,
+    /// rotated out, or never existed).
+    #[error("unknown or already-used prekey")]
+    UnknownPreKey,
+    /// This exact first message was already accepted once.
+    #[error("first message was already accepted (replay)")]
+    Replay,
+    /// A session's message counter is exhausted; start a new session.
+    #[error("session exhausted; start a new session")]
+    SessionExhausted,
 }

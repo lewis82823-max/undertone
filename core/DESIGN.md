@@ -1,7 +1,7 @@
 # Undertone messenger: threat model and architecture
 
-Status: **draft v0.1**. Modules 1–2 (accounts, Sealed Sender) are implemented in
-`src/`. Everything else is design only and is marked *planned*.
+Status: **draft v0.2**. Accounts, Sealed Sender, prekeys, PQXDH and the Double
+Ratchet are implemented in `src/`. Everything else is design only and is marked *planned*.
 
 ## 1. Threat model
 
@@ -26,10 +26,10 @@ Status: **draft v0.1**. Modules 1–2 (accounts, Sealed Sender) are implemented 
 ### Defences
 | Threat | Defence | Where |
 |---|---|---|
-| Server reads messages | E2EE, keys only on devices | Sealed Sender (done) + Double Ratchet (planned) |
+| Server reads messages | E2EE, keys only on devices | Sealed Sender + PQXDH + Double Ratchet (done) |
 | Server learns the sender | Sealed Sender: sender identity encrypted to recipient | `sealed_sender.rs` |
 | Server learns the message size | Fixed 3,273-byte envelope; transport cells of a fixed size | `sealed_sender.rs`, transport (planned) |
-| Harvest now, decrypt later | Hybrid X25519 + ML-KEM-768 in Sealed Sender; PQXDH + SPQR-style PQ ratchet for sessions | done / planned |
+| Harvest now, decrypt later | Hybrid X25519 + ML-KEM-768 in Sealed Sender; PQXDH with ML-KEM-1024 for sessions (done); SPQR-style PQ ratchet for post-compromise security against quantum attackers (planned) | `sealed_sender.rs`, `pqxdh.rs` |
 | MITM at first contact | 60-digit safety numbers compared out of band; QR scanning | `account.rs` |
 | Malformed-input / oracle attacks | One opaque `Decrypt` error; constant-time unpadding; low-order-point and FIPS 203 key checks | `sealed_sender.rs` |
 | IP address leaks | All traffic over Tor (Arti) or a Nym mixnet; no direct client-to-server or P2P connections | transport (planned) |
@@ -67,8 +67,11 @@ Status: **draft v0.1**. Modules 1–2 (accounts, Sealed Sender) are implemented 
  │  ┌─────▼──────────────────────── undertone_core (Rust, #![forbid(unsafe_code)]) ───────┐ │
  │  │ account        offline 16-digit number, Ed25519 + X25519 + ML-KEM-768   [DONE]      │ │
  │  │ sealed_sender  hybrid PQ envelope, fixed 3,273 bytes                     [DONE]      │ │
- │  │ pqxdh          session setup: X25519 x4 + ML-KEM-1024 prekeys            [planned]   │ │
- │  │ ratchet        Double Ratchet, ChaCha20-Poly1305, + PQ ratchet           [planned]   │ │
+ │  │ prekeys        signed X25519 + ML-KEM-1024 prekeys, bundles, store       [DONE]      │ │
+ │  │ pqxdh          session setup: X25519 x4 + ML-KEM-1024, transcript-bound  [DONE]      │ │
+ │  │ ratchet        Double Ratchet, ChaCha20-Poly1305, atomic decrypt         [DONE]      │ │
+ │  │ session        PQXDH + ratchet, fits one envelope, persistable           [DONE]      │ │
+ │  │ pq_ratchet     SPQR-style ML-KEM ratchet for PQ post-compromise security [planned]   │ │
  │  │ storage        SQLCipher, key = Argon2id(passphrase, salt) ⊕ keystore    [planned]   │ │
  │  │ transport      Arti (Tor) / Nym client, fixed-size cells, cover traffic  [planned]   │ │
  │  └──────────────────────────────────────────────────────────────────────────────────┘ │
@@ -92,8 +95,11 @@ Status: **draft v0.1**. Modules 1–2 (accounts, Sealed Sender) are implemented 
 
 ### Message path
 1. Alice gets Bob's `PublicIdentity` out of band (QR code / link) and compares the safety number.
-2. Alice fetches Bob's signed KEM key from the directory and checks it (`VerifiedRecipient::new`).
-3. Alice encrypts her message with the Double Ratchet, then wraps it with `sealed_sender::seal`.
+2. Alice fetches Bob's prekey bundle and Sealed Sender key from the directory.
+   `Session::initiate` and `VerifiedRecipient::new` check every signature against the
+   identity she verified in step 1. A bundle for anyone else is refused.
+3. Alice encrypts with `Session::encrypt` (PQXDH header + Double Ratchet), then wraps
+   the result with `sealed_sender::seal`.
 4. The envelope (3,273 bytes) is sent in fixed-size cells over Tor/Nym to `PUT mailbox(Bob)`.
 5. Bob fetches over Tor/Nym, calls `sealed_sender::open`, learns it's from Alice, decrypts the ratchet layer, and ACKs.
 6. The server zeroizes the envelope.
@@ -115,12 +121,60 @@ the sender's identity. Layer 2 key = HKDF(salt = layer-1 chain key,
 X25519(s,r)). It encrypts the content, padded to 2,048 bytes (ISO 7816-4). Both
 layers use ChaCha20-Poly1305 with keys that are only ever used once.
 
+### `prekeys`
+* Signed prekey (X25519), one-time prekeys (X25519, unsigned as in Signal), one-time
+  and last-resort ML-KEM-1024 prekeys. Each signature covers the account, the key id
+  and (for KEM keys) the one-time/last-resort flag, so the server can't relabel them.
+* `PreKeyStore` trait plus a complete in-memory implementation, with a bounded
+  replay cache tied to the signed prekey's lifetime.
+
+### `pqxdh`
+Signal's PQXDH (`CURVE25519 / SHA-512 / ML-KEM-1024`), with one hardening: the HKDF
+salt is a SHA-512 hash of the entire public transcript (both identities, every
+prekey and id, the ephemeral key and the KEM ciphertext). That rules out the
+key-substitution / re-encapsulation issues found in early PQXDH revisions, without
+assuming ML-KEM is binding. All DH outputs must be contributory.
+
+### `ratchet`
+Signal's Double Ratchet: HKDF-SHA-256 root KDF, HMAC-SHA-256 chain KDF,
+ChaCha20-Poly1305 per message, 41-byte header bound as associated data with the
+PQXDH transcript. Decryption is **transactional**: it works on a copy of the state
+and commits only if the message authenticates, so forged, replayed or corrupted
+messages can't change the session. Skipping is capped (1,000 per chain, 2,000
+stored). The post-compromise security here is classical (X25519). A quantum attacker
+who steals a device's state could follow the session until the PQ ratchet
+module exists.
+
+### `session`
+* `0x01 ‖ PreKeyHeader ‖ ratchet msg` until the first reply, then `0x02 ‖ ratchet msg`.
+* Always fits in one 2,047-byte Sealed Sender payload: 375 bytes of plaintext while
+  the 1,614-byte prekey header is attached, 1,989 after.
+* `accept` deletes one-time keys and records the replay fingerprint **only after**
+  the first message decrypts, so forged first messages can't use up Bob's keys.
+* Repeated first messages (Alice sends several before Bob replies) route to the
+  same session; a replayed one is refused even when only last-resort keys were used.
+* `to_bytes` / `from_bytes` for the SQLCipher store (next module).
+
 ## 4. Dependencies (all from crates.io, pinned in Cargo.lock)
 `ed25519-dalek 2`, `x25519-dalek 2`, `libcrux-ml-kem 0.0.12` (Cryspen, FIPS 203,
 formally verified with hax/F\* for correctness, panic freedom and secret-independent
-timing; also used by Signal), `chacha20poly1305 0.10`, `hkdf 0.12`, `sha2 0.10`,
+timing; also used by Signal), `chacha20poly1305 0.10`, `hkdf 0.12`, `hmac 0.12`, `sha2 0.10`,
 `subtle`, `zeroize`, `rand_core` (OsRng).
 
 libcrux is pinned exactly (`=0.0.12`) because it is pre-1.0. Upgrades must be reviewed.
 It was cross-checked against RustCrypto `ml-kem` on 200 random seeds: identical keys
 and shared secrets, so existing account exports stay valid.
+
+`cargo audit`: no vulnerabilities. One informational notice, RUSTSEC-2026-0173
+(`proc-macro-error2` unmaintained), comes from `hax-lib-macros`, the compile-time
+macros libcrux uses for its verification annotations. It is a build-time
+proc-macro and none of its code ends up in the binary. Re-check when libcrux updates.
+
+## 5. Planned modules (in order)
+1. **storage**: SQLCipher database keyed by Argon2id(passphrase) combined with a
+   hardware-backed key (Android Keystore / iOS Secure Enclave); implements
+   `PreKeyStore` and stores sessions, contacts and disappearing-message timers.
+2. **pq_ratchet**: SPQR-style sparse ML-KEM ratchet mixed into the root key, for
+   post-compromise security against quantum attackers.
+3. **transport**: Arti (Tor) client and fixed-size cells, then Nym and cover traffic.
+4. **server**: RAM-only mailbox and prekey directory.
