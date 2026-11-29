@@ -318,6 +318,15 @@ fn wipe_file(path: &Path) {
     }
 }
 
+fn remove_wal_files(dir: &Path, generation: u64) {
+    let base = dir.join(db_name(generation));
+    for suffix in ["-wal", "-shm"] {
+        let mut p = base.clone().into_os_string();
+        p.push(suffix);
+        wipe_file(Path::new(&p));
+    }
+}
+
 fn wipe_db_files(dir: &Path, generation: u64) {
     let base = dir.join(db_name(generation));
     for suffix in ["", "-journal", "-wal", "-shm"] {
@@ -394,6 +403,10 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
         let device_secret = keystore.unwrap(&entry.alias, &entry.wrapped).map_err(|_| Error::Unlock)?;
         let db_key = derive_db_key(&pass_key, &device_secret, &entry)?;
         drop(device_secret);
+        // We never use WAL, so a -wal or -shm file next to the database can only
+        // have been planted. Remove it before SQLite looks at it (defence against
+        // RUSTSEC-2026-0459 / CVE-2026-119375, a crafted -wal leaking memory).
+        remove_wal_files(dir, entry.generation);
         let conn = open_connection(&dir.join(db_name(entry.generation)), &db_key)?;
         init_schema(&conn)?;
         let mut store = Self {

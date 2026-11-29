@@ -250,7 +250,7 @@ impl Shaper {
     /// New shaper. `max_queue` bounds the real messages held in memory while Tor
     /// is down. Beyond that, `enqueue` fails; nothing is ever sent another way.
     pub fn new(profile: TrafficProfile, max_queue: usize) -> Self {
-        Self { profile, queue: VecDeque::new(), max_queue, pool: VecDeque::new(), pool_target: 8, weights: HashMap::new(), ticks: 0, hold: true, stats: ShaperStats::default() }
+        Self { profile, queue: VecDeque::new(), max_queue, pool: VecDeque::new(), pool_target: 32, weights: HashMap::new(), ticks: 0, hold: true, stats: ShaperStats::default() }
     }
 
     /// Current profile.
@@ -374,7 +374,7 @@ impl Shaper {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 mod tests {
     use super::*;
     use rand_core::{OsRng, RngCore};

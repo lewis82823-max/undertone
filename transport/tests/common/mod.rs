@@ -5,7 +5,7 @@
 //! 127.0.0.1. With real Tor the server is an onion service and sees no client
 //! address at all. Here the relay plays Tor's part, so the server's only
 //! network view is the relay.
-#![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing, clippy::type_complexity, clippy::while_let_loop, clippy::collapsible_if)]
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

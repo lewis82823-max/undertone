@@ -20,11 +20,13 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 sha3 = "0.10"
 thiserror = "2"
 zeroize = "1.8"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "io-util", "net"] }
 tempfile = "3"
 ed25519-dalek = "2"
+tor-linkspec = "=0.48.0"
 
 [lints.rust]
 unsafe_code = "forbid"

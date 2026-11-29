@@ -494,3 +494,23 @@ fn compaction_in_the_foreground_keeps_the_cache() {
     assert!(s.has_cached_passphrase_key());
     s.secure_compact(&mut OsRng).unwrap();
 }
+
+#[test]
+fn a_planted_wal_file_is_removed_before_sqlite_reads_it() {
+    // RUSTSEC-2026-0459: a crafted -wal next to the database can make SQLite
+    // return stale memory. We never use WAL, so any -wal/-shm here was planted.
+    let d = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let c = someone();
+    {
+        let s = create(d.path(), &ks);
+        s.insert_message(c, true, b"kept", 1, None).unwrap();
+    }
+    let wal = d.path().join("undertone.1.db-wal");
+    let shm = d.path().join("undertone.1.db-shm");
+    std::fs::write(&wal, vec![0x37u8; 8192]).unwrap();
+    std::fs::write(&shm, vec![0x18u8; 32768]).unwrap();
+    let s = Store::open(d.path(), PASS, &ks).unwrap();
+    assert!(!wal.exists() && !shm.exists(), "planted WAL files must be removed");
+    assert_eq!(s.messages(c).unwrap()[0].body.as_slice(), b"kept");
+}

@@ -159,9 +159,8 @@ async fn write_cell(
     purpose: Purpose,
     cell: &[u8; CELL_LEN],
 ) -> Result<(), TransportError> {
-    if !streams.contains_key(&purpose) {
-        let s = network.open(purpose).await?;
-        streams.insert(purpose, s);
+    if let std::collections::hash_map::Entry::Vacant(slot) = streams.entry(purpose) {
+        slot.insert(network.open(purpose).await?);
     }
     let s = streams.get_mut(&purpose).ok_or(TransportError::NotConnected)?;
     s.write_all(cell).await.map_err(|_| TransportError::NotConnected)?;

@@ -10,7 +10,7 @@
 //! 3. Each distinguisher *does* catch a leak in a deliberately broken client
 //!    (controls), so (2) isn't passing because the tests are blind.
 //! 4. With Tor down or the app in the background, nothing at all is sent.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing, clippy::type_complexity, clippy::collapsible_if)]
 
 mod common;
 
@@ -312,7 +312,7 @@ async fn control_work_after_cover_ticks_leaks_timing() {
     let mut ticks = 0;
     while ticks < 2500 {
         tokio::time::sleep(exp_ms(4.0)).await; // relative schedule: the bug
-        if OsRng.next_u32() % 8 == 0 {
+        if OsRng.next_u32().is_multiple_of(8) {
             let to = pick_real_destination(&p);
             let env = real_envelope(&p, to);
             real.insert(env.clone());
@@ -405,7 +405,7 @@ async fn with_tor_down_nothing_is_sent_and_messages_wait() {
     let delivered = log
         .cells
         .iter()
-        .filter(|c| c.bytes[0] == 0x01 && envs.contains(&c.bytes[9..9 + ENVELOPE_LEN].to_vec()))
+        .filter(|c| c.bytes[0] == 0x01 && envs.contains(&c.bytes[9..9 + ENVELOPE_LEN]))
         .count();
     assert_eq!(delivered, 5);
 }

@@ -1,7 +1,8 @@
 # Undertone messenger: threat model and architecture
 
-Status: **draft v0.4**. Accounts, Sealed Sender, prekeys, PQXDH, the
-post-quantum triple ratchet and encrypted storage are implemented in `src/`. Everything else is design only and is marked *planned*.
+Status: **draft v0.5**. Accounts, Sealed Sender, prekeys, PQXDH, the
+post-quantum triple ratchet and encrypted storage are implemented in `src/`;
+the Tor transport is in `../transport/`. Everything else is design only and is marked *planned*.
 
 ## 1. Threat model
 
@@ -28,12 +29,13 @@ post-quantum triple ratchet and encrypted storage are implemented in `src/`. Eve
 |---|---|---|
 | Server reads messages | E2EE, keys only on devices | Sealed Sender + PQXDH + Double Ratchet (done) |
 | Server learns the sender | Sealed Sender: sender identity encrypted to recipient | `sealed_sender.rs` |
-| Server learns the message size | Fixed 3,273-byte envelope; transport cells of a fixed size | `sealed_sender.rs`, transport (planned) |
+| Server learns the message size | Fixed 3,273-byte envelope inside fixed 3,486-byte cells (7 Tor relay payloads) | `sealed_sender.rs`, `transport/src/cell.rs` |
+| Server tells real messages from cover | One Poisson schedule, real replaces cover, one-tick hold, genuine-envelope cover to real contacts | `transport/src/shaper.rs` |
 | Harvest now, decrypt later | Hybrid X25519 + ML-KEM-768 in Sealed Sender; PQXDH with ML-KEM-1024; ML-KEM-768 ratchet about every round trip | `sealed_sender.rs`, `pqxdh.rs`, `ratchet.rs` |
 | Device compromise + quantum computer | PQ ratchet heals the session at the first KEM step made after the theft (tested with a simulated quantum attacker) | `ratchet.rs` |
 | MITM at first contact | 60-digit safety numbers compared out of band; QR scanning | `account.rs` |
 | Malformed-input / oracle attacks | One opaque `Decrypt` error; constant-time unpadding; low-order-point and FIPS 203 key checks | `sealed_sender.rs` |
-| IP address leaks | All traffic over Tor (Arti) or a Nym mixnet; no direct client-to-server or P2P connections | transport (planned) |
+| IP address leaks | Arti only, to one validated v3 onion; manual bootstrap; nothing is sent while Tor is down; no clearnet code (source scan) | `transport/src/tor.rs`, `network.rs` |
 | Server logs and disk forensics | RAM-only boot image, no swap, no persistent volumes, no logging | server (planned) |
 | Device seizure | SQLCipher keyed by Argon2id **and** a hardware-keystore secret; secure delete; crypto-erasing compaction; secrets zeroed in memory | `storage/` |
 
@@ -73,7 +75,7 @@ post-quantum triple ratchet and encrypted storage are implemented in `src/`. Eve
  │  │ ratchet        Double Ratchet + ML-KEM-768 PQ ratchet, atomic decrypt    [DONE]      │ │
  │  │ session        PQXDH + ratchet, fits one envelope, persistable           [DONE]      │ │
  │  │ storage        SQLCipher; key = HKDF(Argon2id(pass) ‖ hw-wrapped secret) [DONE]      │ │
- │  │ transport      Arti (Tor) / Nym client, fixed-size cells, cover traffic  [planned]   │ │
+ │  │ transport      Arti onion-only, 3,486-B cells, Poisson cover traffic     [DONE]      │ │
  │  └──────────────────────────────────────────────────────────────────────────────────┘ │
  └───────────────────────────────┬───────────────────────────────────────────────────────┘
                                  │  only fixed-size cells; the server never sees an IP
@@ -223,6 +225,46 @@ inside its own frames.
   * The hardware binding is only as strong as the platform implementation
     (the software keystore is test-only and behind a feature flag).
 
+### `transport` (separate crate, `../transport`)
+* **Tor only.** Arti 0.48: onion-service client, rustls with ring, vanguards,
+  channel padding `reduced` (mobile), memory quota 48 MiB / 32 MiB low water,
+  no preemptive exit circuits, manual bootstrap, soft dormant mode in the background.
+  The only network implementation connects to one v3 `.onion` (checksum
+  verified). A unit test scans the source for socket/DNS/HTTP APIs.
+* **Cells.** Every packet in both directions is exactly 3,486 bytes. FETCH always
+  returns 4 cells, and ACK is always sent.
+* **Cover traffic.**
+  * One absolute Poisson schedule; a real message takes a tick's place.
+  * Cover is a genuine Sealed Sender envelope to a real contact, with a marker
+    inside the encryption.
+  * Cover destinations follow the real ones; cover is built off the send path.
+  * Every tick uses exactly one pool cell.
+  * A **one-tick hold** stops the inspection paradox: a message queued at a random
+    time would otherwise go on a tick that follows a length-biased (about twice as
+    long) gap.
+* **Profiles.** `FOREGROUND` (tick every 4 s, about 7 MB/h with Tor framing)
+  and `LOW_DATA` (15 s, about 2 MB/h). In the background (iOS) nothing is sent.
+  `Transport::stats().starved` must stay 0: a device that can't build cover as
+  fast as its profile needs must use a slower profile.
+* **Tests.**
+  * *zero_clearnet* (real Arti, every TCP connect recorded and refused): zero
+    attempts before bootstrap. With Tor unreachable, every attempt goes to a relay
+    in Arti's built-in directory list, and queued messages never leave.
+  * *server_view* (client 127.0.0.2, a relay standing in for Tor at 127.0.0.3,
+    and a recording server): the server never sees the client IP (peer or payload,
+    several encodings, hostname, interface IPs) or the sender identity. Five
+    distinguishers (timing before/after, destination, byte distribution, version
+    byte) can't separate real from cover. Controls prove each distinguisher catches
+    a deliberately broken client.
+* **Limits.**
+  * The loopback relay stands in for Tor; the live Tor network was unreachable
+    from the build sandbox.
+  * The timing tests run in an optimized test build (debug crypto was too slow
+    for 4 ms ticks).
+  * Repeated runs pass. In the last few, gap-before p-values sat lower than ideal
+    (0.007–0.39). This is within the test's threshold but worth a longer
+    measurement campaign before release.
+
 ## 4. Dependencies (all from crates.io, pinned in Cargo.lock)
 `ed25519-dalek 2`, `x25519-dalek 2`, `libcrux-ml-kem 0.0.12` (Cryspen, FIPS 203,
 formally verified with hax/F\* for correctness, panic freedom and secret-independent
@@ -243,6 +285,13 @@ macros libcrux uses for its verification annotations. It is a build-time
 proc-macro and none of its code ends up in the binary. Re-check when libcrux updates.
 
 ## 5. Planned modules (in order)
-1. **transport**: Arti (Tor) client and fixed-size cells, then Nym and cover traffic.
-2. **server**
-3. **ffi + platform keystores**: uniffi bindings; Kotlin/Swift `HardwareKeystore`.: RAM-only mailbox and prekey directory.
+1. **server**: RAM-only mailbox and prekey directory (the test server in
+   `transport/tests/common` shows the cell protocol it must speak).
+2. **ffi + platform keystores**: uniffi bindings; Kotlin/Swift `HardwareKeystore`.
+
+### Reviewed advisories
+`cargo audit` passes in both crates. Each ignored advisory is listed with its reason in
+`core/.cargo/audit.toml` and `transport/.cargo/audit.toml`. The main one is
+RUSTSEC-2026-0459 (SQLite: a crafted `-wal` file can leak memory). Upgrading
+doesn't fix it for SQLCipher builds, so the store mitigates it directly: it never
+uses WAL and deletes any `-wal`/`-shm` before opening (tested).

@@ -88,6 +88,9 @@ impl<R: Runtime> TorNetwork<R> {
     /// Like [`TorNetwork::new`] with a specific runtime (tests use one that
     /// records and blocks every TCP connection attempt).
     pub fn with_runtime(rt: R, config: &MobileTorConfig, onion: OnionAddress, port: u16) -> Result<Self, TransportError> {
+        // Arti's TLS (rustls) needs a process-wide crypto backend. Use ring
+        // (audited, cross-compiles to iOS/Android). Already installed is fine.
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let client = TorClient::with_runtime(rt)
             .config(config.build()?)
             .bootstrap_behavior(BootstrapBehavior::Manual)
@@ -153,7 +156,7 @@ impl<R: Runtime> AnonymousNetwork for TorNetwork<R> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 

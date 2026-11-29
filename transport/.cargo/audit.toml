@@ -1,0 +1,24 @@
+# Reviewed advisories. Each entry says why it doesn't apply or is mitigated.
+# Re-review when Arti or these crates update. Never add an entry without a reason.
+[advisories]
+ignore = [
+  # libsqlite3-sys / SQLite crafted -wal memory exposure. Upgrading does not fix
+  # it (0.39's bundled SQLCipher is still affected) and Arti 0.48 pins
+  # rusqlite < 0.41. Mitigated in undertone_core: no WAL, and stray -wal/-shm
+  # files are deleted before opening (tested). Arti's own directory cache lives
+  # in the app-private cache directory, writable only by the app itself.
+  "RUSTSEC-2026-0459",
+  # rsa (Marvin attack, timing during RSA *decryption*) via Arti's key-format
+  # library (ssh-key-fork-arti -> tor-key-forge). The client never holds or
+  # uses an RSA private key: Tor relays' RSA identities are only verified.
+  "RUSTSEC-2023-0071",
+  # crypto-bigint timing variability, reached through elliptic-curve in the same
+  # key-format library. No secret P-256/RSA operations happen in this client.
+  "RUSTSEC-2026-0387",
+  # Unmaintained (no known vulnerability), all transitive through Arti:
+  "RUSTSEC-2025-0141", # bincode
+  "RUSTSEC-2026-0543", # chrono
+  "RUSTSEC-2026-0542", # humantime
+  "RUSTSEC-2024-0436", # paste (proc-macro, build time only)
+  "RUSTSEC-2026-0173", # proc-macro-error2 (proc-macro, build time only)
+]
