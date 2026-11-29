@@ -1,0 +1,37 @@
+[package]
+name = "undertone_core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Undertone messenger core: offline accounts, identity keys, post-quantum Sealed Sender"
+license = "AGPL-3.0-only"
+publish = false
+
+# Every primitive comes from an audited / widely reviewed crate. This crate only composes them.
+[dependencies]
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+ed25519-dalek = { version = "2.1", default-features = false, features = ["std", "rand_core", "zeroize", "fast"] }
+hkdf = "0.12"
+ml-kem = { version = "0.2.3", features = ["zeroize", "deterministic"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+sha2 = "0.10"
+subtle = "2.6"
+thiserror = "2"
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
+zeroize = { version = "1.8", features = ["derive"] }
+
+[profile.release]
+overflow-checks = true
+panic = "abort"
+lto = true
+codegen-units = 1
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "warn"
