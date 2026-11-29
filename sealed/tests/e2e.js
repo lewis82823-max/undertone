@@ -112,16 +112,17 @@ const fail = (m) => { console.error('FAIL:', m); process.exitCode = 1; };
 
   // Wipe
   await bob.click('#wipeBtn');
-  await bob.click('#dlgActions button[value=ok]');
-  await bob.waitForLoadState('load');
+  const navId0 = await bob.evaluate(() => performance.timeOrigin);
+  await Promise.all([bob.waitForEvent('load', { timeout: 15000 }), bob.click('#dlgActions button[value=ok]')]);
   await bob.waitForSelector('text=Create invite', { timeout: 15000 });
+  if ((await bob.evaluate(() => performance.timeOrigin)) === navId0) fail('page did not reload after wipe');
   if (await bob.evaluate(() => localStorage.length)) fail('wipe left data');
   if ((await bob.textContent('#myId')).trim() === bobId) fail('wipe kept identity');
   console.log('wipe ok');
 
   await alice.setViewportSize({ width: 390, height: 800 });
   await alice.click('#newChatBtn');
-  await alice.screenshot({ path: process.env.SHOT_DIR ? process.env.SHOT_DIR + '/mobile.png' : '/dev/null' });
+  if (process.env.SHOT_DIR) await alice.screenshot({ path: process.env.SHOT_DIR + '/mobile.png' });
   const overflow = await alice.evaluate(() => document.documentElement.scrollWidth > innerWidth);
   if (overflow) fail('horizontal overflow on mobile');
 

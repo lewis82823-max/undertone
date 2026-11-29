@@ -34,6 +34,7 @@
     settings: { ...DEFAULTS },
     chats: new Map(), current: null,
     view: null,
+    wiped: false,             // once true, nothing may ever be written to storage again
   };
 
   /* ---------------- tiny DOM helper (never uses innerHTML) ---------------- */
@@ -85,14 +86,19 @@
 
   /* ---------------- vault (optional persistence) ---------------- */
 
+  // The only function that writes to storage. It re-checks `wiped` and the vault key
+  // *after* every await, so a save that was already running when Wipe was pressed
+  // can never write the vault back.
   async function persist() {
-    if (!state.vk) return;
-    const pk = await SC.exportIdentity(state.identity);
-    const blob = await SC.sealVault(state.vk, {
-      v: 1, id: { k: SC.b64u(pk), p: SC.b64u(state.identity.pub) },
+    const vk = state.vk, id = state.identity;
+    if (state.wiped || !vk || !id) return;
+    const pk = await SC.exportIdentity(id);
+    const blob = await SC.sealVault(vk, {
+      v: 1, id: { k: SC.b64u(pk), p: SC.b64u(id.pub) },
       contacts: state.contacts, settings: state.settings,
     });
     pk.fill(0);
+    if (state.wiped || state.vk !== vk || state.identity !== id) return;
     store(() => localStorage.setItem(VAULT, blob));
   }
 
@@ -763,8 +769,10 @@
       if (r !== 'ok') { p1.value = p2.value = ''; return; }
       if (p1.value.length < 12) { err.textContent = 'Use at least 12 characters.'; continue; }
       if (p1.value !== p2.value) { err.textContent = "The passphrases don't match."; continue; }
-      state.vk = await SC.newVaultKey(p1.value);
+      const vk = await SC.newVaultKey(p1.value);
       p1.value = p2.value = '';
+      if (state.wiped) return;
+      state.vk = vk;
       await persist();
       $('tempBanner').hidden = true;
       return;
@@ -802,6 +810,7 @@
   }
 
   function panicWipe() {
+    state.wiped = true; // first, before anything else, so no in-flight save can write
     for (const c of state.chats.values()) { teardown(c); c.msgs.length = 0; }
     state.chats.clear();
     store(() => localStorage.removeItem(VAULT));
