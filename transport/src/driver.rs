@@ -283,27 +283,44 @@ async fn fetch_once<N: AnonymousNetwork>(
         *last_check = Some(Instant::now());
     }
     let mailbox = s.account.number();
-    let window = hours_since_epoch();
-    let mut nonce = [0u8; 32];
-    OsRng.fill_bytes(&mut nonce);
-    let signature = s.account.sign(FETCH_CONTEXT, &fetch_message(mailbox, window, &nonce)).to_bytes();
-    let cell = ClientCell::Fetch { mailbox, window, nonce, signature }.encode()?;
-    st.write_all(cell.as_slice()).await.map_err(|_| TransportError::NotConnected)?;
-    st.flush().await.map_err(|_| TransportError::NotConnected)?;
-    let mut ids = Vec::new();
-    let mut buf = vec![0u8; CELL_LEN];
-    for _ in 0..FETCH_BATCH {
-        st.read_exact(&mut buf).await.map_err(|_| TransportError::NotConnected)?;
-        if let ServerCell::Deliver { id, envelope } = ServerCell::decode(&buf)? {
-            tx.send(Delivered { id, envelope }).await.map_err(|_| TransportError::NotConnected)?;
-            ids.push(id);
+    // Drain: a full batch means more may be waiting, so fetch again at once (up
+    // to MAX_DRAIN_ROUNDS). Without this a mailbox emptied at most FETCH_BATCH
+    // envelopes per fetch tick, less than contacts' cover traffic can fill it in
+    // the Fast profile, and real messages queued behind ever more cover. The
+    // relay learns nothing new (it knows how much it delivers); an observer of
+    // the encrypted Tor stream sees longer fetches when a lot is waiting, which
+    // is almost always cover.
+    for _ in 0..MAX_DRAIN_ROUNDS {
+        let window = hours_since_epoch();
+        let mut nonce = [0u8; 32];
+        OsRng.fill_bytes(&mut nonce);
+        let signature = s.account.sign(FETCH_CONTEXT, &fetch_message(mailbox, window, &nonce)).to_bytes();
+        let cell = ClientCell::Fetch { mailbox, window, nonce, signature }.encode()?;
+        st.write_all(cell.as_slice()).await.map_err(|_| TransportError::NotConnected)?;
+        st.flush().await.map_err(|_| TransportError::NotConnected)?;
+        let mut ids = Vec::new();
+        let mut buf = vec![0u8; CELL_LEN];
+        for _ in 0..FETCH_BATCH {
+            st.read_exact(&mut buf).await.map_err(|_| TransportError::NotConnected)?;
+            if let ServerCell::Deliver { id, envelope } = ServerCell::decode(&buf)? {
+                tx.send(Delivered { id, envelope }).await.map_err(|_| TransportError::NotConnected)?;
+                ids.push(id);
+            }
+        }
+        let full = ids.len() == FETCH_BATCH;
+        // Always one ACK cell, even when empty, so every fetch looks the same.
+        let ack = ClientCell::Ack { mailbox, ids }.encode()?;
+        st.write_all(ack.as_slice()).await.map_err(|_| TransportError::NotConnected)?;
+        st.flush().await.map_err(|_| TransportError::NotConnected)?;
+        if !full {
+            break;
         }
     }
-    // Always one ACK cell, even when empty, so every fetch looks the same.
-    let ack = ClientCell::Ack { mailbox, ids }.encode()?;
-    st.write_all(ack.as_slice()).await.map_err(|_| TransportError::NotConnected)?;
-    st.flush().await.map_err(|_| TransportError::NotConnected)
+    Ok(())
 }
+
+/// Most fetch rounds in one fetch tick (64 envelopes at 4 per round).
+pub const MAX_DRAIN_ROUNDS: usize = 16;
 
 async fn fetch_loop<N: AnonymousNetwork>(s: Arc<Shared<N>>, tx: mpsc::Sender<Delivered>) {
     let mut stream: Option<Box<dyn ServerStream>> = None;
