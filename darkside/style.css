@@ -607,6 +607,8 @@ html.calm *,html.calm *::before,html.calm *::after{animation:none!important;tran
   .rail-foot{display:none}
   .ftr{padding:5px 12px;font-size:10.5px}
   .ftr > span:first-child{display:none}
+  .ftr > span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  #keysLink{display:none}
   .acct-name,.rank-name,.rank-xp{display:none}
   .acct-btn{width:34px;padding:0}
   .rank-btn{padding:0 4px}
