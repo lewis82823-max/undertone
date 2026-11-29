@@ -75,6 +75,7 @@ struct ChatsView: View {
         }
         .sheet(isPresented: $adding) { AddContactView().environmentObject(model) }
         .alert("Tor status", isPresented: Binding(get: { torInfo != nil }, set: { if !$0 { torInfo = nil } })) {
+            Button("Retry now") { model.retryTor(); torInfo = nil }
             Button("Refresh") { torInfo = model.torStatusText() }
             Button("OK", role: .cancel) { torInfo = nil }
         } message: {

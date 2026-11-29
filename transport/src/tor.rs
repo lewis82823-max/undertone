@@ -164,6 +164,18 @@ impl<R: Runtime> AnonymousNetwork for TorNetwork<R> {
     }
 }
 
+impl<R: Runtime> crate::supervisor::Bootstrap for TorNetwork<R> {
+    async fn bootstrap(&self) -> Result<(), TransportError> {
+        TorNetwork::bootstrap(self).await
+    }
+    fn is_ready(&self) -> bool {
+        AnonymousNetwork::is_ready(self)
+    }
+    fn progress(&self) -> f32 {
+        TorNetwork::progress(self)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {

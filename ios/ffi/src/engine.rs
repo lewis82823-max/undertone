@@ -25,8 +25,9 @@ use undertone_core::storage::{Contact, KdfParams, Store};
 use undertone_transport::cell::{DirectoryBundle, OwnerCommand, RelayStats};
 use undertone_transport::directory::PrekeyPublisher;
 use undertone_transport::driver::Transport;
-use undertone_transport::network::{AnonymousNetwork, OnionAddress};
+use undertone_transport::network::OnionAddress;
 use undertone_transport::shaper::{TrafficProfile, is_cover};
+use undertone_transport::supervisor::{SupervisorControl, SupervisorTiming, supervise};
 use undertone_transport::tor::{MobileTorConfig, TorNetwork};
 use zeroize::Zeroizing;
 
@@ -148,6 +149,8 @@ struct Unlocked {
 struct Net {
     transport: Transport<TorNetwork>,
     network: Arc<TorNetwork>,
+    /// Keeps Tor connected (retries, reconnects); stopped on lock.
+    tor: Arc<SupervisorControl>,
 }
 
 /// The Undertone engine.
@@ -246,6 +249,7 @@ impl Engine {
     /// every key. Unlocking needs the passphrase and the Secure Enclave again.
     pub fn lock(&self) {
         if let Some(net) = guard(&self.net).take() {
+            net.tor.stop();
             net.transport.shutdown();
         }
         if let Some(u) = guard(&self.state).take() {
@@ -267,6 +271,15 @@ impl Engine {
     pub fn on_foreground(&self) {
         if let Some(net) = guard(&self.net).as_ref() {
             net.transport.on_foreground();
+            // Back from the background: if Tor isn't connected, try now.
+            net.tor.kick();
+        }
+    }
+
+    /// Retries connecting to Tor now instead of waiting for the next attempt.
+    pub fn retry_tor(&self) {
+        if let Some(net) = guard(&self.net).as_ref() {
+            net.tor.kick();
         }
     }
 
@@ -524,26 +537,19 @@ impl Engine {
         let (transport, mut incoming) =
             Transport::start(network.clone(), account, contacts, self.traffic_mode().profile(), MAX_QUEUE).map_err(|_| UndertoneError::Internal)?;
         transport.set_publisher(Arc::new(Publisher { state: self.state.clone() }));
-        let net = Arc::new(Net { transport, network: network.clone() });
-        *guard(&self.net) = Some(net.clone());
+        let tor = SupervisorControl::new();
+        let net = Arc::new(Net { transport, network: network.clone(), tor: tor.clone() });
+        if let Some(old) = guard(&self.net).replace(net.clone()) {
+            old.tor.stop();
+            old.transport.shutdown();
+        }
 
         let listener = self.listener.clone();
-        let net2 = network.clone();
-        self.runtime.spawn(async move {
-            let bootstrap = net2.bootstrap();
-            tokio::pin!(bootstrap);
-            loop {
-                tokio::select! {
-                    _ = &mut bootstrap => {
-                        notify_tor(&listener, net2.is_ready(), net2.progress());
-                        break;
-                    }
-                    _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {
-                        notify_tor(&listener, net2.is_ready(), net2.progress());
-                    }
-                }
-            }
-        });
+        // Not a single attempt: retried with backoff until connected, and
+        // reconnected if the network drops, until the app locks.
+        self.runtime.spawn(supervise(network.clone(), tor, SupervisorTiming::default(), move |ready, progress| {
+            notify_tor(&listener, ready, progress);
+        }));
         let state = self.state.clone();
         let listener = self.listener.clone();
         self.runtime.spawn(async move {

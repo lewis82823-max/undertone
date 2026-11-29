@@ -21,6 +21,7 @@ pub mod directory;
 pub mod driver;
 pub mod network;
 pub mod shaper;
+pub mod supervisor;
 #[cfg(feature = "tor")]
 pub mod tor;
 
@@ -57,6 +58,7 @@ mod tests {
         ("lib.rs", include_str!("lib.rs")),
         ("cell.rs", include_str!("cell.rs")),
         ("directory.rs", include_str!("directory.rs")),
+        ("supervisor.rs", include_str!("supervisor.rs")),
         ("driver.rs", include_str!("driver.rs")),
         ("network.rs", include_str!("network.rs")),
         ("shaper.rs", include_str!("shaper.rs")),
