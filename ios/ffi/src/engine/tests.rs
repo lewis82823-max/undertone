@@ -154,7 +154,7 @@ fn too_long_messages_are_refused_before_anything_changes() {
     assert!(matches!(r, Err(UndertoneError::TooLong)));
     assert!(texts(&alice, &b_num).is_empty());
     // send_message without Tor running: refused, nothing recorded.
-    assert!(matches!(alice.engine.send_message(b_num.clone(), b"hi".to_vec()), Err(UndertoneError::NotConnected)));
+    assert!(matches!(alice.engine.send_message(b_num.clone(), b"hi".to_vec(), None), Err(UndertoneError::NotConnected)));
     assert!(texts(&alice, &b_num).is_empty());
 }
 
@@ -304,4 +304,82 @@ fn time_limited_calls_work_from_app_threads() {
     assert_eq!(r, (Some(7), true));
     // (Another test panics on purpose; only this call's kind of panic matters.)
     assert!(!p.engine.last_error().unwrap_or_default().contains("reactor"), "no runtime panic recorded");
+}
+
+#[test]
+fn replies_receipts_edits_deletes_reactions_names_unread_search_pins() {
+    use crate::content::{Content, uid_from_hex};
+    use zeroize::Zeroizing;
+    let (alice, bob) = (phone(), phone());
+    let (a_num, b_num) = (alice.engine.account_number().unwrap(), bob.engine.account_number().unwrap());
+    let (a, b) = (AccountNumber::parse(&a_num).unwrap(), AccountNumber::parse(&b_num).unwrap());
+    alice.engine.add_contact(bob.engine.invite_code().unwrap(), "Bob".into()).unwrap();
+    bob.engine.add_contact(alice.engine.invite_code().unwrap(), "Alice".into()).unwrap();
+
+    // Alice → Bob; Bob's phone answers with a delivery receipt automatically.
+    let (uid1, env) = alice.engine.compose_text(b, b"lunch tomorrow?", None).unwrap();
+    let got = bob.engine.ingest_full_for_tests(&env).unwrap();
+    assert!(got.is_message);
+    let receipt = got.reply.unwrap(); // delivery receipt
+    assert!(!alice.engine.ingest_full_for_tests(&receipt).unwrap().is_message, "a receipt is an update, not a message");
+    let mine = alice.engine.messages(b_num.clone()).unwrap();
+    assert_eq!(mine[0].status, 1, "✓✓ delivered");
+    assert_eq!(uid_from_hex(mine[0].uid.as_deref().unwrap()), Some(uid1));
+
+    // Bob replies to it: Alice sees what it answers.
+    let (_, env) = bob.engine.compose_text(a, b"yes, 12:30", Some(uid1)).unwrap();
+    alice.engine.ingest_full_for_tests(&env).unwrap();
+    let m = alice.engine.messages(b_num.clone()).unwrap();
+    let reply = m.iter().find(|x| x.text == "yes, 12:30").unwrap();
+    assert_eq!(reply.reply_preview.as_deref(), Some("lunch tomorrow?"));
+
+    // Unread on Alice's side until she opens the chat.
+    assert_eq!(alice.engine.contacts().unwrap()[0].unread, 1);
+    alice.engine.mark_read(b_num.clone()).unwrap();
+    assert_eq!(alice.engine.contacts().unwrap()[0].unread, 0);
+
+    // Alice edits her message and reacts to Bob's; Bob sees both.
+    let edit = alice.engine.seal_for(b, &Content::Edit { target: uid1, text: Zeroizing::new(b"lunch on Friday?".to_vec()) }, Some((uid1, true))).unwrap();
+    assert!(!bob.engine.ingest_full_for_tests(&edit).unwrap().is_message);
+    let bobs = bob.engine.messages(a_num.clone()).unwrap();
+    let edited = bobs.iter().find(|x| x.uid.as_deref().and_then(uid_from_hex) == Some(uid1)).unwrap();
+    assert!(edited.edited && edited.text == "lunch on Friday?");
+    let bob_reply_uid = uid_from_hex(bobs.iter().find(|x| x.outgoing).unwrap().uid.as_deref().unwrap()).unwrap();
+    let react = alice.engine.seal_for(b, &Content::React { target: bob_reply_uid, emoji: Some("👍".into()) }, None).unwrap();
+    bob.engine.ingest_full_for_tests(&react).unwrap();
+    let r = bob.engine.messages(a_num.clone()).unwrap().into_iter().find(|x| x.outgoing).unwrap();
+    assert_eq!(r.their_reaction.as_deref(), Some("👍"));
+
+    // Alice can't delete Bob's message on his phone; she can delete her own.
+    let forged = alice.engine.seal_for(b, &Content::Delete { target: bob_reply_uid }, None).unwrap();
+    bob.engine.ingest_full_for_tests(&forged).unwrap();
+    assert!(bob.engine.messages(a_num.clone()).unwrap().iter().any(|x| x.outgoing), "Bob's message survives");
+    let del = alice.engine.seal_for(b, &Content::Delete { target: uid1 }, Some((uid1, true))).unwrap();
+    bob.engine.ingest_full_for_tests(&del).unwrap();
+    assert!(!bob.engine.messages(a_num.clone()).unwrap().iter().any(|x| !x.outgoing), "Alice's message is gone");
+
+    // Shared names.
+    let name = alice.engine.seal_for(b, &Content::Profile { name: Some("Alice W.".into()) }, None).unwrap();
+    bob.engine.ingest_full_for_tests(&name).unwrap();
+    assert_eq!(bob.engine.contacts().unwrap()[0].shared_name.as_deref(), Some("Alice W."));
+
+    // Search and pins.
+    let (_, env) = alice.engine.compose_text(b, b"see you at the cafe", None).unwrap();
+    bob.engine.ingest_full_for_tests(&env).unwrap();
+    let hits = bob.engine.search("CAFE".into()).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].contact_name, "Alice");
+    let carol = phone();
+    bob.engine.add_contact(carol.engine.invite_code().unwrap(), "Carol".into()).unwrap();
+    assert_eq!(bob.engine.contacts().unwrap()[0].name, "Alice", "most recent chat first");
+    bob.engine.pin_chat(carol.engine.account_number().unwrap(), true).unwrap();
+    let list = bob.engine.contacts().unwrap();
+    assert!(list[0].name == "Carol" && list[0].pinned, "pinned first");
+    assert_eq!(list[1].last_text.as_deref(), Some("see you at the cafe"));
+
+    // A resent message is stored once.
+    let (_, env) = alice.engine.compose_text(b, b"once", None).unwrap();
+    bob.engine.ingest_full_for_tests(&env).unwrap();
+    assert!(bob.engine.ingest_full_for_tests(&env).is_none(), "replayed envelope rejected by the session");
+    assert_eq!(bob.engine.messages(a_num).unwrap().iter().filter(|x| x.text == "once").count(), 1);
 }

@@ -21,6 +21,7 @@
 uniffi::setup_scaffolding!();
 
 mod card;
+pub mod content;
 mod enclave;
 mod engine;
 mod error;

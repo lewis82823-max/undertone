@@ -32,6 +32,8 @@ use undertone_transport::tor::{MobileTorConfig, TorNetwork};
 use zeroize::Zeroizing;
 
 use crate::card;
+use crate::content::{Content, MAX_NAME, MAX_RECEIPT_IDS, Uid, uid_from_hex, uid_hex};
+use undertone_core::storage::NewMessage;
 use crate::enclave::{EnclaveKeystore, SecureEnclaveKeys};
 use crate::error::UndertoneError;
 
@@ -53,6 +55,18 @@ pub struct ContactInfo {
     pub verified: bool,
     /// Disappearing-message timer, seconds.
     pub disappear_after_secs: Option<u32>,
+    /// The name they chose to share with us, if any.
+    pub shared_name: Option<String>,
+    /// Pinned to the top of the chat list.
+    pub pinned: bool,
+    /// Unread messages.
+    pub unread: u32,
+    /// The newest message's text (shortened), for the chat list.
+    pub last_text: Option<String>,
+    /// When the newest message was sent or received.
+    pub last_at: Option<u64>,
+    /// The newest message is ours.
+    pub last_outgoing: bool,
 }
 
 /// A message, as shown in a conversation.
@@ -68,6 +82,31 @@ pub struct MessageItem {
     pub at: u64,
     /// Unix seconds when it disappears.
     pub expires_at: Option<u64>,
+    /// Shared id (hex), for replies, edits, deletes and reactions.
+    pub uid: Option<String>,
+    /// The message this replies to (hex id).
+    pub reply_to: Option<String>,
+    /// The replied-to message's text, shortened (if we still have it).
+    pub reply_preview: Option<String>,
+    /// Outgoing: 0 sent, 1 delivered, 2 read.
+    pub status: u8,
+    /// Edited by the sender.
+    pub edited: bool,
+    /// Our reaction.
+    pub my_reaction: Option<String>,
+    /// Their reaction.
+    pub their_reaction: Option<String>,
+}
+
+/// A search result.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SearchHit {
+    /// Which chat.
+    pub account_number: String,
+    /// The chat's name.
+    pub contact_name: String,
+    /// The message.
+    pub message: MessageItem,
 }
 
 /// Relay totals, shown only to the relay's owner. Counts, never per account.
@@ -137,11 +176,15 @@ struct Prefs {
     accept_new_contacts: bool,
     /// Disappearing timer given to every new chat.
     default_disappear_secs: Option<u32>,
+    /// Tell senders their message arrived (✓✓).
+    send_delivery_receipts: bool,
+    /// Tell senders we read their message.
+    send_read_receipts: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { accept_new_contacts: true, default_disappear_secs: None }
+        Self { accept_new_contacts: true, default_disappear_secs: None, send_delivery_receipts: true, send_read_receipts: false }
     }
 }
 
@@ -150,6 +193,9 @@ impl Default for Prefs {
 pub trait EventListener: Send + Sync {
     /// A new message arrived from this contact.
     fn on_message(&self, account_number: String);
+    /// Something changed in this chat (an edit, deletion, reaction, receipt or
+    /// name): reload it, but it isn't a new message.
+    fn on_update(&self, account_number: String);
     /// Tor bootstrap progress (0–1) and readiness.
     fn on_tor_status(&self, ready: bool, progress: f32);
 }
@@ -202,6 +248,38 @@ fn info(c: &Contact) -> ContactInfo {
         name: c.name.clone(),
         verified: c.verified,
         disappear_after_secs: c.disappear_after_secs,
+        shared_name: None,
+        pinned: false,
+        unread: 0,
+        last_text: None,
+        last_at: None,
+        last_outgoing: false,
+    }
+}
+
+fn shorten(b: &[u8], max_chars: usize) -> String {
+    let t = String::from_utf8_lossy(b);
+    let mut out: String = t.chars().take(max_chars).collect();
+    if t.chars().count() > max_chars {
+        out.push('…');
+    }
+    out
+}
+
+fn item(m: &undertone_core::storage::StoredMessage, previews: &HashMap<Uid, String>) -> MessageItem {
+    MessageItem {
+        id: m.id,
+        outgoing: m.outgoing,
+        text: String::from_utf8_lossy(&m.body).into_owned(),
+        at: m.at,
+        expires_at: m.expires_at,
+        uid: m.uid.as_ref().map(uid_hex),
+        reply_to: m.reply_to.as_ref().map(uid_hex),
+        reply_preview: m.reply_to.as_ref().and_then(|r| previews.get(r).cloned()),
+        status: m.status,
+        edited: m.edited,
+        my_reaction: m.my_reaction.clone(),
+        their_reaction: m.their_reaction.clone(),
     }
 }
 
@@ -478,9 +556,63 @@ impl Engine {
     }
 
     /// Contacts, by name.
+    /// Chats: pinned first, then the most recent.
     pub fn contacts(&self) -> Result<Vec<ContactInfo>, UndertoneError> {
         let g = guard(&self.state);
-        Ok(g.as_ref().ok_or(UndertoneError::Locked)?.store.contacts()?.iter().map(info).collect())
+        let u = g.as_ref().ok_or(UndertoneError::Locked)?;
+        u.store.purge_expired(now())?;
+        let extras: HashMap<AccountNumber, (bool, Option<String>)> =
+            u.store.contact_extras()?.into_iter().map(|(a, p, n)| (a, (p, n))).collect();
+        let unread: HashMap<AccountNumber, u32> = u.store.unread_counts()?.into_iter().collect();
+        let last: HashMap<AccountNumber, undertone_core::storage::StoredMessage> =
+            u.store.last_messages()?.into_iter().map(|m| (m.contact, m)).collect();
+        let mut out: Vec<ContactInfo> = u
+            .store
+            .contacts()?
+            .iter()
+            .map(|c| {
+                let a = c.identity.account;
+                let mut i = info(c);
+                if let Some((p, n)) = extras.get(&a) {
+                    i.pinned = *p;
+                    i.shared_name = n.clone();
+                }
+                i.unread = unread.get(&a).copied().unwrap_or(0);
+                if let Some(m) = last.get(&a) {
+                    i.last_text = Some(shorten(&m.body, 80));
+                    i.last_at = Some(m.at);
+                    i.last_outgoing = m.outgoing;
+                }
+                i
+            })
+            .collect();
+        out.sort_by(|x, y| y.pinned.cmp(&x.pinned).then(y.last_at.cmp(&x.last_at)).then(x.name.cmp(&y.name)));
+        Ok(out)
+    }
+
+    /// Pins or unpins a chat.
+    pub fn pin_chat(&self, account_number: String, pinned: bool) -> Result<(), UndertoneError> {
+        let a = parse_account(&account_number)?;
+        let g = guard(&self.state);
+        g.as_ref().ok_or(UndertoneError::Locked)?.store.set_pinned(a, pinned)?;
+        Ok(())
+    }
+
+    /// Searches every chat's messages on this phone.
+    pub fn search(&self, query: String) -> Result<Vec<SearchHit>, UndertoneError> {
+        let g = guard(&self.state);
+        let u = g.as_ref().ok_or(UndertoneError::Locked)?;
+        let names: HashMap<AccountNumber, String> = u.store.contacts()?.into_iter().map(|c| (c.identity.account, c.name)).collect();
+        let none = HashMap::new();
+        Ok(u.store
+            .search_messages(&query, 100)?
+            .iter()
+            .map(|m| SearchHit {
+                account_number: m.contact.to_string(),
+                contact_name: names.get(&m.contact).cloned().unwrap_or_default(),
+                message: item(m, &none),
+            })
+            .collect())
     }
 
     /// The 60-digit safety number with a contact (12 groups of 5).
@@ -510,12 +642,106 @@ impl Engine {
 
     /// Encrypts and queues a message. `text` (UTF-8) is wiped after use. It goes
     /// out on the next cover-traffic tick (after the one-tick hold).
-    pub fn send_message(&self, account_number: String, text: Vec<u8>) -> Result<(), UndertoneError> {
+    /// Returns the new message's id (hex). `reply_to` is the id of the message
+    /// being answered.
+    pub fn send_message(&self, account_number: String, text: Vec<u8>, reply_to: Option<String>) -> Result<String, UndertoneError> {
         let text = Zeroizing::new(text);
         let net = guard(&self.net).clone().ok_or(UndertoneError::NotConnected)?;
         let a = parse_account(&account_number)?;
-        let envelope = self.compose(a, &text)?;
-        net.transport.send(a, envelope).map_err(|_| UndertoneError::NotConnected)
+        let reply = reply_to.as_deref().and_then(uid_from_hex);
+        let (uid, envelope) = self.compose_text(a, &text, reply)?;
+        net.transport.send(a, envelope).map_err(|_| UndertoneError::NotConnected)?;
+        Ok(uid_hex(&uid))
+    }
+
+    /// Changes one of our messages, here and on their phone.
+    pub fn edit_message(&self, account_number: String, uid: String, text: Vec<u8>) -> Result<(), UndertoneError> {
+        let text = Zeroizing::new(text);
+        let a = parse_account(&account_number)?;
+        let target = uid_from_hex(&uid).ok_or(UndertoneError::Internal)?;
+        if text.is_empty() || std::str::from_utf8(&text).is_err() {
+            return Err(UndertoneError::Internal);
+        }
+        self.send_content(a, &Content::Edit { target, text: Zeroizing::new(text.to_vec()) }, Some((target, true)))?;
+        let g = guard(&self.state);
+        g.as_ref().ok_or(UndertoneError::Locked)?.store.edit_message(a, &target, true, &text)?;
+        Ok(())
+    }
+
+    /// Deletes one of our messages here and on their phone.
+    pub fn delete_for_everyone(&self, account_number: String, uid: String) -> Result<(), UndertoneError> {
+        let a = parse_account(&account_number)?;
+        let target = uid_from_hex(&uid).ok_or(UndertoneError::Internal)?;
+        self.send_content(a, &Content::Delete { target }, Some((target, true)))?;
+        let g = guard(&self.state);
+        g.as_ref().ok_or(UndertoneError::Locked)?.store.delete_message_by_uid(a, &target, true)?;
+        Ok(())
+    }
+
+    /// Reacts to a message (ours or theirs); `None` removes our reaction.
+    pub fn react(&self, account_number: String, uid: String, emoji: Option<String>) -> Result<(), UndertoneError> {
+        let a = parse_account(&account_number)?;
+        let target = uid_from_hex(&uid).ok_or(UndertoneError::Internal)?;
+        let emoji = emoji.filter(|e| !e.is_empty() && e.len() <= crate::content::MAX_EMOJI);
+        {
+            let g = guard(&self.state);
+            let u = g.as_ref().ok_or(UndertoneError::Locked)?;
+            if u.store.message_by_uid(a, &target, true)?.is_none() && u.store.message_by_uid(a, &target, false)?.is_none() {
+                return Err(UndertoneError::Internal);
+            }
+        }
+        self.send_content(a, &Content::React { target, emoji: emoji.clone() }, None)?;
+        let g = guard(&self.state);
+        g.as_ref().ok_or(UndertoneError::Locked)?.store.set_reaction(a, &target, true, emoji.as_deref())?;
+        Ok(())
+    }
+
+    /// Marks a chat read (when it's open). Sends read receipts only if that
+    /// setting is on; never fails because of the network.
+    pub fn mark_read(&self, account_number: String) -> Result<(), UndertoneError> {
+        let a = parse_account(&account_number)?;
+        let uids = {
+            let g = guard(&self.state);
+            g.as_ref().ok_or(UndertoneError::Locked)?.store.mark_read(a)?
+        };
+        if guard(&self.prefs).send_read_receipts {
+            for chunk in uids.chunks(MAX_RECEIPT_IDS) {
+                let _ = self.send_content(a, &Content::Receipt { read: true, uids: chunk.to_vec() }, None);
+            }
+        }
+        Ok(())
+    }
+
+    /// Delivery receipts (✓✓, default on) and read receipts (default off).
+    pub fn set_receipts(&self, delivery: bool, read: bool) {
+        let mut p = guard(&self.prefs);
+        p.send_delivery_receipts = delivery;
+        p.send_read_receipts = read;
+    }
+
+    /// The name we share with contacts (`None`: share none). Sent to every
+    /// contact now and to new contacts when they're added.
+    pub fn set_display_name(&self, name: Option<String>) -> Result<(), UndertoneError> {
+        let name = name.map(|n| n.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_string()).filter(|n| !n.is_empty());
+        if name.as_ref().is_some_and(|n| n.len() > MAX_NAME) {
+            return Err(UndertoneError::TooLong);
+        }
+        let contacts = {
+            let g = guard(&self.state);
+            let u = g.as_ref().ok_or(UndertoneError::Locked)?;
+            u.store.set_setting("display_name", name.as_deref().unwrap_or("").as_bytes())?;
+            u.store.contacts()?
+        };
+        for c in contacts {
+            let _ = self.send_content(c.identity.account, &Content::Profile { name: name.clone() }, None);
+        }
+        Ok(())
+    }
+
+    /// The name we share, if any.
+    pub fn display_name(&self) -> Option<String> {
+        let g = guard(&self.state);
+        g.as_ref().and_then(|u| u.store.setting("display_name").ok().flatten()).map(|b| String::from_utf8_lossy(&b).into_owned()).filter(|n| !n.is_empty())
     }
 
     /// Messages with a contact, oldest first. Expired ones are deleted first.
@@ -524,17 +750,9 @@ impl Engine {
         let g = guard(&self.state);
         let u = g.as_ref().ok_or(UndertoneError::Locked)?;
         u.store.purge_expired(now())?;
-        Ok(u.store
-            .messages(a)?
-            .into_iter()
-            .map(|m| MessageItem {
-                id: m.id,
-                outgoing: m.outgoing,
-                text: String::from_utf8_lossy(&m.body).into_owned(),
-                at: m.at,
-                expires_at: m.expires_at,
-            })
-            .collect())
+        let all = u.store.messages(a)?;
+        let previews: HashMap<Uid, String> = all.iter().filter_map(|m| m.uid.map(|id| (id, shorten(&m.body, 60)))).collect();
+        Ok(all.iter().map(|m| item(m, &previews)).collect())
     }
 
     /// Deletes one message (zeroed in the database file at once).
@@ -605,18 +823,28 @@ impl Engine {
                     // We can read them but can't answer until we have their Sealed
                     // Sender key: look it up (own isolated circuit) in the background.
                     let (state, net) = (state.clone(), net.clone());
+                    let from = got.from;
                     tokio::spawn(async move {
-                        if let Ok(Some(d)) = net.transport.fetch_bundle(got.from).await
+                        if let Ok(Some(d)) = net.transport.fetch_bundle(from).await
                             && learn_key(&state, &d)
-                            && let Some(rs) = guard(&state).as_ref().and_then(|u| recipients(&u.store).ok())
                         {
-                            net.transport.set_contacts(rs);
+                            if let Some(rs) = guard(&state).as_ref().and_then(|u| recipients(&u.store).ok()) {
+                                net.transport.set_contacts(rs);
+                            }
+                            share_profile(&state, &net.transport, from);
                         }
                     });
                 }
+                if let Some(env) = got.reply {
+                    let _ = net.transport.send(got.from, env);
+                }
                 let l = guard(&listener).clone();
                 if let Some(l) = l {
-                    l.on_message(got.from.to_string());
+                    if got.is_message {
+                        l.on_message(got.from.to_string());
+                    } else {
+                        l.on_update(got.from.to_string());
+                    }
                 }
             }
         });
@@ -671,13 +899,18 @@ fn recipients(store: &Store<'static, Keys>) -> Result<Vec<VerifiedRecipient>, Un
     Ok(out)
 }
 
-/// A message that was stored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What an incoming envelope turned out to be.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ingested {
     pub(crate) from: AccountNumber,
     /// The sender wasn't a contact: they were added, unverified, from this
     /// first message, and their Sealed Sender key still has to be looked up.
     pub(crate) new_contact: bool,
+    /// A new message (true) or a change to the chat (edit, delete, reaction,
+    /// receipt, name).
+    pub(crate) is_message: bool,
+    /// A delivery receipt to send back, already sealed.
+    pub(crate) reply: Option<Vec<u8>>,
 }
 
 /// Opens an envelope from our mailbox and stores the message. Cover traffic,
@@ -705,15 +938,89 @@ fn ingest(state: &Mutex<Option<Unlocked>>, prefs: &Mutex<Prefs>, envelope: &[u8]
         None => return None,
     };
     let plaintext = decrypt_from(u, &sender, wire)?;
+    let content = Content::decode(&plaintext).ok()?;
+    drop(plaintext);
     if new_contact {
         // Saved only once the first message has decrypted (and its one-time
         // keys were consumed), so junk can't create contacts.
         u.store.save_contact(&contact).ok()?;
     }
+    let from = sender.account;
     let at = now();
     let expires = contact.disappear_after_secs.map(|s| at + u64::from(s));
-    u.store.insert_message(sender.account, false, &plaintext, at, expires).ok()?;
-    Some(Ingested { from: sender.account, new_contact })
+    let mut reply = None;
+    let is_message = match content {
+        Content::Legacy(text) => {
+            u.store
+                .insert_chat_message(&NewMessage { contact: from, outgoing: false, body: &text, at, expires_at: expires, uid: None, reply_to: None, read: false })
+                .ok()?;
+            true
+        }
+        Content::Text { uid, reply_to, text } => {
+            // The same message twice (a resend) is stored once.
+            if u.store.message_by_uid(from, &uid, false).ok()?.is_none() {
+                u.store
+                    .insert_chat_message(&NewMessage { contact: from, outgoing: false, body: &text, at, expires_at: expires, uid: Some(uid), reply_to, read: false })
+                    .ok()?;
+            }
+            if prefs.send_delivery_receipts {
+                reply = seal_content(u, from, &Content::Receipt { read: false, uids: vec![uid] }).ok();
+            }
+            true
+        }
+        Content::Edit { target, text } => {
+            u.store.edit_message(from, &target, false, &text).ok()?;
+            false
+        }
+        Content::Delete { target } => {
+            u.store.delete_message_by_uid(from, &target, false).ok()?;
+            false
+        }
+        Content::React { target, emoji } => {
+            u.store.set_reaction(from, &target, false, emoji.as_deref()).ok()?;
+            false
+        }
+        Content::Receipt { read, uids } => {
+            u.store.raise_status(from, &uids, if read { 2 } else { 1 }).ok()?;
+            false
+        }
+        Content::Profile { name } => {
+            u.store.set_profile_name(from, name.as_deref()).ok()?;
+            false
+        }
+    };
+    Some(Ingested { from, new_contact, is_message, reply })
+}
+
+/// Encrypts content for a contact (session) and seals it (Sealed Sender).
+/// Stores nothing besides the advanced session.
+fn seal_content(u: &mut Unlocked, to: AccountNumber, content: &Content) -> Result<Vec<u8>, UndertoneError> {
+    let contact = u.store.contact(to)?.ok_or(UndertoneError::UnknownContact)?;
+    let key = u.store.contact_key(to)?.ok_or(UndertoneError::UnknownContact)?;
+    let recipient = VerifiedRecipient::new(&contact.identity, &key)?;
+    let mut session = u.store.load_session(to)?.ok_or(UndertoneError::UnknownContact)?;
+    let bytes = content.encode().map_err(|_| UndertoneError::TooLong)?;
+    if bytes.len() > session.max_plaintext() {
+        return Err(UndertoneError::TooLong);
+    }
+    let wire = session.encrypt(&bytes)?;
+    let envelope = sealed_sender::seal(&u.account, &recipient, &wire)?;
+    u.store.save_session(&session)?;
+    Ok(envelope)
+}
+
+/// Sends our display name (if we share one) to a contact.
+fn share_profile(state: &Mutex<Option<Unlocked>>, transport: &Transport<TorNetwork>, to: AccountNumber) {
+    let env = {
+        let mut g = guard(state);
+        let Some(u) = g.as_mut() else { return };
+        let name = u.store.setting("display_name").ok().flatten().map(|b| String::from_utf8_lossy(&b).into_owned()).filter(|n| !n.is_empty());
+        let Some(name) = name else { return };
+        seal_content(u, to, &Content::Profile { name: Some(name) }).ok()
+    };
+    if let Some(env) = env {
+        let _ = transport.send(to, env);
+    }
 }
 
 /// Saves a contact's Sealed Sender key from a directory lookup, if it belongs to
@@ -893,23 +1200,46 @@ impl Engine {
     }
 
     /// Encrypts (session), seals (Sealed Sender) and records an outgoing message.
-    pub(crate) fn compose(&self, to: AccountNumber, text: &[u8]) -> Result<Vec<u8>, UndertoneError> {
+    /// Encrypts, seals and records an outgoing text message. Returns its id.
+    pub(crate) fn compose_text(&self, to: AccountNumber, text: &[u8], reply_to: Option<Uid>) -> Result<(Uid, Vec<u8>), UndertoneError> {
+        if text.is_empty() || std::str::from_utf8(text).is_err() {
+            return Err(UndertoneError::Internal);
+        }
+        let mut uid = [0u8; 16];
+        OsRng.fill_bytes(&mut uid);
         let mut g = guard(&self.state);
         let u = g.as_mut().ok_or(UndertoneError::Locked)?;
         let contact = u.store.contact(to)?.ok_or(UndertoneError::UnknownContact)?;
-        let key = u.store.contact_key(to)?.ok_or(UndertoneError::UnknownContact)?;
-        let recipient = VerifiedRecipient::new(&contact.identity, &key)?;
-        let mut session = u.store.load_session(to)?.ok_or(UndertoneError::UnknownContact)?;
-        if text.len() > session.max_plaintext() {
-            return Err(UndertoneError::TooLong);
-        }
-        let wire = session.encrypt(text)?;
-        let envelope = sealed_sender::seal(&u.account, &recipient, &wire)?;
-        u.store.save_session(&session)?;
+        let envelope = seal_content(u, to, &Content::Text { uid, reply_to, text: Zeroizing::new(text.to_vec()) })?;
         let at = now();
         let expires = contact.disappear_after_secs.map(|s| at + u64::from(s));
-        u.store.insert_message(to, true, text, at, expires)?;
-        Ok(envelope)
+        u.store.insert_chat_message(&NewMessage { contact: to, outgoing: true, body: text, at, expires_at: expires, uid: Some(uid), reply_to, read: true })?;
+        Ok((uid, envelope))
+    }
+
+    /// Test hook / simple form: a text message with no reply.
+    #[cfg(test)]
+    pub(crate) fn compose(&self, to: AccountNumber, text: &[u8]) -> Result<Vec<u8>, UndertoneError> {
+        self.compose_text(to, text, None).map(|(_, e)| e)
+    }
+
+    /// Sends a non-text content (edit, delete, reaction, receipt, name).
+    /// `must_own`: the message (id, outgoing) that has to exist first.
+    fn send_content(&self, to: AccountNumber, content: &Content, must_own: Option<(Uid, bool)>) -> Result<(), UndertoneError> {
+        let net = guard(&self.net).clone().ok_or(UndertoneError::NotConnected)?;
+        let env = self.seal_for(to, content, must_own)?;
+        net.transport.send(to, env).map_err(|_| UndertoneError::NotConnected)
+    }
+
+    pub(crate) fn seal_for(&self, to: AccountNumber, content: &Content, must_own: Option<(Uid, bool)>) -> Result<Vec<u8>, UndertoneError> {
+        let mut g = guard(&self.state);
+        let u = g.as_mut().ok_or(UndertoneError::Locked)?;
+        if let Some((uid, outgoing)) = must_own
+            && u.store.message_by_uid(to, &uid, outgoing)?.is_none()
+        {
+            return Err(UndertoneError::Internal);
+        }
+        seal_content(u, to, content)
     }
 
     /// Test hook: deliver an envelope as if fetched from the mailbox.
