@@ -35,7 +35,10 @@ concurrency:
 
 jobs:
   ipa:
-    runs-on: macos-latest
+    # Intel macOS: GitHub's Apple-silicon macOS runners were out of capacity
+    # (jobs cancelled as 'not acquired by Runner'). Building for iPhone works
+    # the same from Intel; Rust cross-compiles to aarch64-apple-ios.
+    runs-on: macos-15-intel
     timeout-minutes: 90
     env:
       CARGO_TERM_COLOR: never
@@ -76,8 +79,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             ios/ffi/target
-          key: ios-rust-${{ runner.os }}-${{ hashFiles('ios/ffi/Cargo.lock') }}
-          restore-keys: ios-rust-${{ runner.os }}-
+          key: ios-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios/ffi/Cargo.lock') }}
+          restore-keys: ios-rust-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build Rust engine, Swift bindings, XCFramework and Xcode project
         working-directory: ios
