@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var shredPass = ""
     @State private var confirmWipe = false
     @State private var showOwnerSetup = false
+    @State private var lastError: String?
 
     var body: some View {
         NavigationStack {
@@ -69,6 +70,16 @@ struct SettingsView: View {
                     Text("Shredding re-encrypts what's left under a brand-new Secure Enclave key and destroys the old one, so deleted messages can't be recovered from the phone's flash memory.")
                 }
 
+                if let err = lastError {
+                    Section {
+                        Text(err).font(.system(.caption, design: .monospaced)).foregroundStyle(Theme.muted).textSelection(.enabled)
+                        Button("Copy error report") { ExpiringPasteboard.copy(err) }
+                        Button("Clear") { model.clearLastError(); lastError = nil }
+                    } header: { Text("Last error") } footer: {
+                        Text("Where in the code something went wrong, and why. No keys, messages or contacts. Send it to whoever builds your app.")
+                    }
+                }
+
                 Section {
                     Button("Erase everything on this iPhone", role: .destructive) { confirmWipe = true }
                 } footer: {
@@ -100,7 +111,7 @@ struct SettingsView: View {
                 Text("Your account, chats and keys are destroyed for good. Contacts will need your new number.")
             }
             .sheet(isPresented: $showOwnerSetup) { OwnerSetupView().environmentObject(model) }
-            .onAppear { model.notice = nil; model.errorText = nil }
+            .onAppear { model.notice = nil; model.errorText = nil; lastError = model.lastError() }
         }
     }
 }

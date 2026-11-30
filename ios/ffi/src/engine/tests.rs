@@ -271,3 +271,37 @@ fn privacy_settings_block_strangers_and_set_default_timers() {
     let c = bob.engine.add_contact_from_directory_for_tests(&dave.engine.directory_bundle_for_tests(false), "Dave").unwrap();
     assert_eq!(c.disappear_after_secs, Some(3600));
 }
+
+#[test]
+fn a_panic_in_the_background_is_recorded_not_fatal() {
+    let p = phone();
+    p.engine.clear_last_error();
+    assert!(p.engine.last_error().is_none());
+    // A background task panics: the task ends, the engine keeps working.
+    let h = p.engine.runtime.spawn(async { panic!("test panic from a background task") });
+    assert!(p.engine.runtime.block_on(h).is_err());
+    let e = p.engine.last_error().unwrap();
+    assert!(e.contains("test panic from a background task") && e.contains("tests.rs"), "{e}");
+    assert!(p.engine.account_number().is_ok(), "still works");
+    p.engine.clear_last_error();
+    assert!(p.engine.last_error().is_none());
+}
+
+/// Regression: relay requests from the app's (non-Tokio) threads crashed the app
+/// because the time limit was created outside the runtime.
+#[test]
+fn time_limited_calls_work_from_app_threads() {
+    let p = phone();
+    let e = p.engine.clone();
+    // A plain thread, like Swift's: no Tokio context.
+    let r = std::thread::spawn(move || {
+        let done = e.block_on_limited(std::time::Duration::from_secs(5), async { 7 });
+        let hung = e.block_on_limited(std::time::Duration::from_millis(50), std::future::pending::<()>());
+        (done.ok(), hung.is_err())
+    })
+    .join()
+    .unwrap();
+    assert_eq!(r, (Some(7), true));
+    // (Another test panics on purpose; only this call's kind of panic matters.)
+    assert!(!p.engine.last_error().unwrap_or_default().contains("reactor"), "no runtime panic recorded");
+}

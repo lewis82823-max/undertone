@@ -44,7 +44,10 @@ panic = "deny"
 
 [profile.release]
 overflow-checks = true
-panic = "abort"
+# Unwind, not abort: a panic in a background task (Tor, fetching) must not
+# close the app. UniFFI turns panics in exported calls into errors, and the
+# engine records the panic message (Settings shows it).
+panic = "unwind"
 lto = true
 codegen-units = 1
 strip = "symbols"

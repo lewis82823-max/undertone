@@ -211,6 +211,7 @@ impl Engine {
     /// Touches neither the disk nor the network.
     #[uniffi::constructor]
     pub fn new(data_dir: String, keys: Arc<dyn SecureEnclaveKeys>) -> Result<Arc<Self>, UndertoneError> {
+        install_error_recorder(PathBuf::from(&data_dir));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -301,6 +302,18 @@ impl Engine {
         if let Some(net) = guard(&self.net).as_ref() {
             net.tor.kick();
         }
+    }
+
+    /// The last internal error the engine recorded (where in the code, and
+    /// Rust's message), if any. Contains no keys or message content. Shown in
+    /// Settings so it can be reported.
+    pub fn last_error(&self) -> Option<String> {
+        std::fs::read_to_string(self.dir.join(ERROR_FILE)).ok().filter(|s| !s.is_empty())
+    }
+
+    /// Forgets the recorded error.
+    pub fn clear_last_error(&self) {
+        let _ = std::fs::remove_file(self.dir.join(ERROR_FILE));
     }
 
     /// Chooses Fast / Normal / Low data. Works locked or unlocked; applies at
@@ -459,11 +472,7 @@ impl Engine {
             return Err(UndertoneError::NotFound);
         }
         let net = guard(&self.net).clone().ok_or(UndertoneError::NotConnected)?;
-        let found = self
-            .runtime
-            .block_on(tokio::time::timeout(RELAY_REQUEST_LIMIT, net.transport.fetch_bundle(a)))
-            .map_err(|_| UndertoneError::NotConnected)?
-            .map_err(|_| UndertoneError::NotConnected)?;
+        let found = self.block_on_limited(RELAY_REQUEST_LIMIT, net.transport.fetch_bundle(a))?.map_err(|_| UndertoneError::NotConnected)?;
         let d = found.ok_or(UndertoneError::NotFound)?;
         self.add_contact_from(&d.sealed_sender_key, &d.bundle, &name, UndertoneError::NotFound)
     }
@@ -613,6 +622,33 @@ impl Engine {
         });
         Ok(())
     }
+}
+
+const ERROR_FILE: &str = "last-error.txt";
+
+/// Records an internal error (a Rust panic: source location and message) in the
+/// app's data folder, so the next launch can show it. Panics in background tasks
+/// no longer close the app (the release build unwinds); this keeps them visible.
+fn install_error_recorder(dir: PathBuf) {
+    // The panic hook is process-wide; it writes to every engine's folder (the
+    // app has one engine; tests create many).
+    static DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    {
+        let mut dirs = guard(&DIRS);
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    ONCE.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            let thread = std::thread::current();
+            let text = format!("{} (thread {})", info, thread.name().unwrap_or("unnamed"));
+            for d in guard(&DIRS).iter() {
+                let _ = std::fs::write(d.join(ERROR_FILE), &text);
+            }
+        }));
+    });
 }
 
 fn notify_tor(listener: &Mutex<Option<Arc<dyn EventListener>>>, ready: bool, progress: f32) {
@@ -775,13 +811,17 @@ fn decrypt_from(u: &mut Unlocked, sender: &PublicIdentity, wire: &[u8]) -> Optio
 }
 
 impl Engine {
+    /// Runs `fut` on the engine's runtime from a caller's (Swift) thread, giving
+    /// up after `limit`. The timer must be created *inside* the runtime: building
+    /// `tokio::time::timeout` outside it panics ("no reactor running"), which
+    /// crashed the app as soon as Tor connected.
+    fn block_on_limited<F: std::future::Future>(&self, limit: std::time::Duration, fut: F) -> Result<F::Output, UndertoneError> {
+        self.runtime.block_on(async move { tokio::time::timeout(limit, fut).await }).map_err(|_| UndertoneError::NotConnected)
+    }
+
     fn owner_request(&self, command: OwnerCommand) -> Result<Option<RelayStatus>, UndertoneError> {
         let net = guard(&self.net).clone().ok_or(UndertoneError::NotConnected)?;
-        let r = self
-            .runtime
-            .block_on(tokio::time::timeout(RELAY_REQUEST_LIMIT, net.transport.owner_request(command)))
-            .map_err(|_| UndertoneError::NotConnected)?
-            .map_err(|_| UndertoneError::NotConnected)?;
+        let r = self.block_on_limited(RELAY_REQUEST_LIMIT, net.transport.owner_request(command))?.map_err(|_| UndertoneError::NotConnected)?;
         Ok(r.map(RelayStatus::from))
     }
 

@@ -319,6 +319,10 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The engine's last recorded internal error, for reporting.
+    func lastError() -> String? { engine?.lastError() }
+    func clearLastError() { engine?.clearLastError() }
+
     /// Tor's own status line (why it's stuck, if it is).
     func torStatusText() -> String { engine?.torStatusText() ?? "Not started." }
 
