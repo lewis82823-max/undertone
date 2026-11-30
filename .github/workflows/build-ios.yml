@@ -130,3 +130,37 @@ jobs:
           path: ios/build-xcodebuild.log
           if-no-files-found: ignore
           retention-days: 7
+
+  # Builds started by hand (with the relay address) are also published as a
+  # plain download that works without signing in to GitHub:
+  #   https://github.com/<owner>/<repo>/releases/download/ios-latest/Undertone.ipa
+  # Automatic builds on push (usually without a relay address) aren't published.
+  publish:
+    needs: ipa
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: Undertone-ipa
+          path: out
+
+      - name: Publish to the ios-latest pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          cd out
+          sha256sum Undertone.ipa > Undertone.ipa.sha256
+          notes="Unsigned Undertone.ipa built from ${SHA}. Sign it when installing (Sideloadly / AltStore). Check: sha256sum -c Undertone.ipa.sha256"
+          if gh release view ios-latest -R "$REPO" >/dev/null 2>&1; then
+            gh release edit ios-latest -R "$REPO" --notes "$notes"
+          else
+            gh release create ios-latest -R "$REPO" --prerelease --title "iPhone app (latest build)" --notes "$notes" --target "$SHA"
+          fi
+          gh release upload ios-latest -R "$REPO" --clobber Undertone.ipa Undertone.ipa.sha256
+          echo "Direct download: https://github.com/${REPO}/releases/download/ios-latest/Undertone.ipa" >> "$GITHUB_STEP_SUMMARY"
