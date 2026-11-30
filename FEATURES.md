@@ -19,10 +19,10 @@ Features that would weaken privacy are left out on purpose and listed at the end
 12. ✅ App-switcher shield, screen-recording shield, screenshot warning
 13. ✅ Copied numbers clear from the clipboard after 60 s, never sync to other devices
 14. ✅ Third-party keyboards blocked
-15. 🔧 Face ID unlock (passphrase only as a fallback)
-16. 🔧 Passphrase typed once at setup, then a swipeable introduction (first launch only)
-17. 📋 QR code to add contacts in person (shows safety-verified contacts)
-18. 📋 Block a contact
+15. ✅ Face ID unlock (passphrase only as a fallback)
+16. ✅ Passphrase typed once at setup, then a swipeable introduction (first launch only)
+17. ✅ QR code to add contacts in person (shows safety-verified contacts)
+18. ✅ Block a contact
 19. 📋 Encrypted backup to a file you keep
 20. 📋 Tor bridges for networks that block Tor
 
@@ -32,26 +32,26 @@ Features that would weaken privacy are left out on purpose and listed at the end
 23. ✅ Disappearing messages, per chat and a default for new chats
 24. ✅ Rename and delete chats
 25. ✅ Message speed: Fast / Normal / Low data
-26. 🔧 Delivery receipts ✓✓ (on by default, can be turned off)
-27. 🔧 Read receipts (off by default)
-28. 🔧 Reply to a message, with a quote of it
-29. 🔧 Edit your messages
-30. 🔧 Delete for everyone (your own messages only)
-31. 🔧 Reactions
-32. 🔧 Display name you choose to share (or none)
-33. 🔧 Pinned chats
-34. 🔧 Unread counts that survive restarts
-35. 🔧 Chat list with last-message preview, newest first
-36. 🔧 Search all your messages (done on the phone, nothing stored)
-37. 📋 Copy message (60 s clipboard)
-38. 📋 Forward a message
+26. ✅ Delivery receipts ✓✓ (on by default, can be turned off)
+27. ✅ Read receipts (off by default)
+28. ✅ Reply to a message, with a quote of it
+29. ✅ Edit your messages
+30. ✅ Delete for everyone (your own messages only)
+31. ✅ Reactions
+32. ✅ Display name you choose to share (or none)
+33. ✅ Pinned chats
+34. ✅ Unread counts that survive restarts
+35. ✅ Chat list with last-message preview, newest first
+36. ✅ Search all your messages (done on the phone, nothing stored)
+37. ✅ Copy message (60 s clipboard)
+38. ✅ Forward a message
 39. 📋 Mute a chat
-40. 📋 Archive chats
-41. 📋 Saved Messages (notes to yourself, never leave the phone)
-42. 📋 Drafts kept per chat (encrypted)
-43. 📋 Message info (sent / delivered / read times)
-44. 📋 Jump to the replied message, "new messages" divider
-45. 📋 Character counter near the size limit
+40. ✅ Archive chats
+41. ✅ Saved Messages (notes to yourself, never leave the phone)
+42. ✅ Drafts kept per chat (encrypted)
+43. ✅ Message info (sent / delivered / read times)
+44. 🔧 Jump to the replied message, "new messages" divider
+45. ✅ Character counter near the size limit
 
 ## Groups & media
 46. 📋 Group chats (each member's copy encrypted separately; the relay can't tell it's a group)
@@ -61,7 +61,7 @@ Features that would weaken privacy are left out on purpose and listed at the end
 50. 📋 Built-in emoji / sticker picker (stored on the phone)
 
 ## Look & feel
-51. 🔧 Animations and haptics
+51. ✅ Animations and haptics
 52. 📋 Accent colours and chat wallpapers (local)
 53. 📋 Text size following iOS Dynamic Type everywhere
 54. 📋 Alternative app icons
