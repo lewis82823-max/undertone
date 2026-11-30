@@ -13,6 +13,10 @@ final class SecureBytes {
         storage = Array(string.utf8)
     }
 
+    init(data: Data) {
+        storage = Array(data)
+    }
+
     var isEmpty: Bool { storage.isEmpty }
 
     /// Runs `body` with a `Data` view of the bytes that doesn't copy them. UniFFI

@@ -11,7 +11,7 @@ import UIKit
 ///   `backgroundLock` → `engine.lock()`
 @MainActor
 final class AppModel: ObservableObject {
-    enum Phase: Equatable { case starting, noSecureEnclave, create, unlock, ready }
+    enum Phase: Equatable { case starting, noSecureEnclave, create, intro, unlock, ready }
     enum TorState: Equatable { case notConfigured, connecting(Float), connected, failed }
 
     @Published private(set) var phase: Phase = .starting
@@ -35,6 +35,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var autoLockMinutes = 5
     @Published private(set) var defaultDisappear: UInt32?
     @Published private(set) var acceptNewContacts = true
+    @Published private(set) var faceIDEnabled = true
+    @Published private(set) var deliveryReceipts = true
+    @Published private(set) var readReceipts = false
+    @Published private(set) var displayName: String = ""
+    private static let kFaceID = "faceIDUnlock"
+    private static let kDelivery = "deliveryReceipts"
+    private static let kRead = "readReceipts"
     private static let kAutoLock = "autoLockMinutes"
     private static let kDefaultDisappear = "defaultDisappearSecs"
     private static let kAcceptNew = "acceptNewContacts"
@@ -141,33 +148,71 @@ final class AppModel: ObservableObject {
 
     // MARK: Account
 
+    /// Creates the account; the passphrase is typed once. With Face ID on, it's
+    /// kept behind Face ID so it never has to be typed again (except as a fallback).
     func createAccount(passphrase: SecureBytes) async {
         guard let e = engine, !passphrase.isEmpty else { return }
+        let keep = faceIDEnabled
         await run {
             defer { passphrase.wipe() }
-            return try passphrase.withData { try e.createAccount(passphrase: $0) }
+            return try passphrase.withData { data -> String in
+                let number = try e.createAccount(passphrase: data)
+                if keep { BiometricVault.store(data) }
+                return number
+            }
         } then: { number in
             self.accountNumber = number
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { self.phase = .intro }
         }
     }
 
+    /// The introduction was swiped through (shown once, after creating the account).
     func finishOnboarding() {
-        phase = .ready
+        withAnimation(.easeInOut(duration: 0.35)) { phase = .ready }
         reloadContacts()
         startTor()
     }
 
     func unlock(passphrase: SecureBytes) async {
         guard let e = engine, !passphrase.isEmpty else { return }
+        let keep = faceIDEnabled
         await run {
             defer { passphrase.wipe() }
-            try passphrase.withData { try e.unlock(passphrase: $0) }
+            try passphrase.withData { data in
+                try e.unlock(passphrase: data)
+                if keep { BiometricVault.store(data) }
+            }
         } then: { _ in
-            self.accountNumber = (try? e.accountNumber()) ?? ""
-            self.phase = .ready
-            self.reloadContacts()
-            self.startTor()
+            self.afterUnlock(e)
         }
+    }
+
+    /// Unlocks with Face ID if it's on and a passphrase is stored. Quietly does
+    /// nothing if cancelled; the passphrase field stays as the fallback.
+    func unlockWithBiometrics() async {
+        guard let e = engine, faceIDEnabled, BiometricVault.hasStoredPassphrase, !busy else { return }
+        await run {
+            guard let secret = BiometricVault.load(reason: "Unlock Undertone") else { throw BiometricCancelled() }
+            defer { secret.wipe() }
+            do {
+                try secret.withData { try e.unlock(passphrase: $0) }
+            } catch UndertoneError.Unlock {
+                // The stored passphrase no longer works: forget it, type it once more.
+                BiometricVault.remove()
+                throw UndertoneError.Unlock
+            }
+        } then: { _ in
+            self.afterUnlock(e)
+        }
+        if errorText == "" { errorText = nil }
+    }
+
+    private func afterUnlock(_ e: Engine) {
+        accountNumber = (try? e.accountNumber()) ?? ""
+        displayName = e.displayName() ?? ""
+        withAnimation(.easeInOut(duration: 0.3)) { phase = .ready }
+        reloadContacts()
+        startTor()
     }
 
     /// Runs slow engine work (Argon2id takes about a second) off the main thread.
@@ -193,7 +238,9 @@ final class AppModel: ObservableObject {
         case .AlreadyExists?: return "An account already exists on this iPhone."
         case .NotFound?: return "No Undertone account with that number. Check the 16 digits."
         case .UnknownContact?: return "Unknown contact."
-        default: return "Something went wrong."
+        default:
+            if error is BiometricCancelled { return "" }
+            return "Something went wrong."
         }
     }
 
@@ -205,6 +252,10 @@ final class AppModel: ObservableObject {
         let secs = (d.object(forKey: Self.kDefaultDisappear) as? Int) ?? 0
         defaultDisappear = secs > 0 ? UInt32(secs) : nil
         acceptNewContacts = (d.object(forKey: Self.kAcceptNew) as? Bool) ?? true
+        faceIDEnabled = ((d.object(forKey: Self.kFaceID) as? Bool) ?? true) && BiometricVault.available
+        deliveryReceipts = (d.object(forKey: Self.kDelivery) as? Bool) ?? true
+        readReceipts = (d.object(forKey: Self.kRead) as? Bool) ?? false
+        e.setReceipts(delivery: deliveryReceipts, read: readReceipts)
         e.setAcceptNewContacts(accept: acceptNewContacts)
         e.setDefaultDisappearing(seconds: defaultDisappear)
     }
@@ -224,6 +275,47 @@ final class AppModel: ObservableObject {
         acceptNewContacts = accept
         UserDefaults.standard.set(accept, forKey: Self.kAcceptNew)
         engine?.setAcceptNewContacts(accept: accept)
+    }
+
+    func setFaceID(_ on: Bool) {
+        faceIDEnabled = on && BiometricVault.available
+        UserDefaults.standard.set(on, forKey: Self.kFaceID)
+        if !on { BiometricVault.remove() }
+    }
+
+    func setReceipts(delivery: Bool, read: Bool) {
+        deliveryReceipts = delivery
+        readReceipts = read
+        UserDefaults.standard.set(delivery, forKey: Self.kDelivery)
+        UserDefaults.standard.set(read, forKey: Self.kRead)
+        engine?.setReceipts(delivery: delivery, read: read)
+    }
+
+    /// The name shared with contacts ("" = none).
+    func setDisplayName(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try engine?.setDisplayName(name: trimmed.isEmpty ? nil : trimmed)
+            displayName = trimmed
+            notice = trimmed.isEmpty ? "You no longer share a name." : "Your name is shared with your contacts."
+        } catch {
+            errorText = Self.describe(error)
+        }
+    }
+
+    func pin(_ c: ContactInfo, _ pinned: Bool) {
+        try? engine?.pinChat(accountNumber: c.accountNumber, pinned: pinned)
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { reloadContacts() }
+    }
+
+    func search(_ query: String) -> [SearchHit] {
+        guard query.trimmingCharacters(in: .whitespaces).count >= 2 else { return [] }
+        return (try? engine?.search(query: query)) ?? []
+    }
+
+    func markRead(_ c: ContactInfo) {
+        try? engine?.markRead(accountNumber: c.accountNumber)
+        reloadContacts()
     }
 
     func rename(_ c: ContactInfo, to name: String) {
@@ -378,7 +470,7 @@ final class AppModel: ObservableObject {
                 let existing = try e.contacts().first { $0.accountNumber.filter(\.isNumber) == digits }
                 let account = try existing?.accountNumber ?? e.addContactByNumber(accountNumber: digits, name: "Test bot").accountNumber
                 let before = try e.messages(accountNumber: account).filter { !$0.outgoing }.count
-                try e.sendMessage(accountNumber: account, text: Data("ping".utf8))
+                _ = try e.sendMessage(accountNumber: account, text: Data("ping".utf8), replyTo: nil)
                 for _ in 0..<90 {
                     try await Task.sleep(nanoseconds: 1_000_000_000)
                     if try e.messages(accountNumber: account).filter({ !$0.outgoing }).count > before { return .success(()) }
@@ -456,8 +548,8 @@ final class AppModel: ObservableObject {
 
     func open(_ c: ContactInfo) {
         openConversation = c.accountNumber
-        unread[c.accountNumber] = 0
         reloadMessages(c.accountNumber)
+        markRead(c)
     }
 
     func close() { openConversation = nil }
@@ -467,27 +559,75 @@ final class AppModel: ObservableObject {
     }
 
     fileprivate func received(from account: String) {
-        // Someone new wrote first: the engine added them, unverified.
-        if !contacts.contains(where: { $0.accountNumber == account }) {
-            reloadContacts()
-        }
         if openConversation == account {
-            reloadMessages(account)
-        } else {
-            unread[account, default: 0] += 1
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { reloadMessages(account) }
+            try? engine?.markRead(accountNumber: account)
+            Haptics.soft()
         }
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { reloadContacts() }
     }
 
-    func send(_ text: String, to c: ContactInfo) -> Bool {
+    /// An edit, deletion, reaction, receipt or name change in a chat.
+    fileprivate func updated(_ account: String) {
+        if openConversation == account {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { reloadMessages(account) }
+        }
+        reloadContacts()
+    }
+
+    func send(_ text: String, to c: ContactInfo, replyTo: String? = nil) -> Bool {
         let bytes = SecureBytes(text)
         defer { bytes.wipe() }
         do {
-            try bytes.withData { try engine?.sendMessage(accountNumber: c.accountNumber, text: $0) }
-            reloadMessages(c.accountNumber)
+            _ = try bytes.withData { try engine?.sendMessage(accountNumber: c.accountNumber, text: $0, replyTo: replyTo) }
+            errorText = nil
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { reloadMessages(c.accountNumber) }
+            reloadContacts()
+            Haptics.tap()
+            return true
+        } catch {
+            errorText = Self.describe(error)
+            Haptics.error()
+            return false
+        }
+    }
+
+    func edit(_ m: MessageItem, to text: String, in c: ContactInfo) -> Bool {
+        guard let uid = m.uid else { return false }
+        let bytes = SecureBytes(text)
+        defer { bytes.wipe() }
+        do {
+            try bytes.withData { try engine?.editMessage(accountNumber: c.accountNumber, uid: uid, text: $0) }
+            errorText = nil
+            withAnimation { reloadMessages(c.accountNumber) }
+            Haptics.tap()
             return true
         } catch {
             errorText = Self.describe(error)
             return false
+        }
+    }
+
+    func deleteForEveryone(_ m: MessageItem, in c: ContactInfo) {
+        guard let uid = m.uid else { return }
+        do {
+            try engine?.deleteForEveryone(accountNumber: c.accountNumber, uid: uid)
+            withAnimation(.easeOut(duration: 0.25)) { reloadMessages(c.accountNumber) }
+            reloadContacts()
+            Haptics.tap()
+        } catch {
+            errorText = Self.describe(error)
+        }
+    }
+
+    func react(_ m: MessageItem, _ emoji: String?, in c: ContactInfo) {
+        guard let uid = m.uid else { return }
+        do {
+            try engine?.react(accountNumber: c.accountNumber, uid: uid, emoji: emoji)
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { reloadMessages(c.accountNumber) }
+            Haptics.soft()
+        } catch {
+            errorText = Self.describe(error)
         }
     }
 
@@ -507,9 +647,22 @@ private final class Listener: EventListener, @unchecked Sendable {
         Task { @MainActor [weak model] in model?.received(from: accountNumber) }
     }
 
+    func onUpdate(accountNumber: String) {
+        Task { @MainActor [weak model] in model?.updated(accountNumber) }
+    }
+
     func onTorStatus(ready: Bool, progress: Float) {
         Task { @MainActor [weak model] in model?.torStatus(ready: ready, progress: progress) }
     }
 }
 
 private struct BotTimeout: Error {}
+private struct BiometricCancelled: Error {}
+
+/// Small, consistent haptics.
+enum Haptics {
+    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    static func soft() { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
+    static func error() { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+    static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+}

@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var confirmWipe = false
     @State private var showOwnerSetup = false
     @State private var lastError: String?
+    @State private var nameDraft = ""
 
     var body: some View {
         NavigationStack {
@@ -25,6 +26,19 @@ struct SettingsView: View {
                     }
                 } header: { Text("Your account number") } footer: {
                     Text("Give this to people so they can add you. It isn't linked to a phone number, email or name.")
+                }
+
+                Section {
+                    TextField("Your name (optional)", text: $nameDraft)
+                        .sensitiveInput()
+                        .submitLabel(.done)
+                        .onSubmit { model.setDisplayName(nameDraft) }
+                    if nameDraft.trimmingCharacters(in: .whitespaces) != model.displayName {
+                        Button("Save name") { model.setDisplayName(nameDraft); Haptics.success() }
+                            .transition(.opacity)
+                    }
+                } header: { Text("Your name") } footer: {
+                    Text("Optional. Shared only with your contacts, inside the encryption. Leave empty to share nothing; they see the name they gave you.")
                 }
 
                 Section {
@@ -45,6 +59,11 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Let new people message me", isOn: Binding(get: { model.acceptNewContacts }, set: { model.setAcceptNewContacts($0) }))
+                    Toggle("Delivery receipts ✓✓", isOn: Binding(get: { model.deliveryReceipts }, set: { model.setReceipts(delivery: $0, read: model.readReceipts) }))
+                    Toggle("Read receipts", isOn: Binding(get: { model.readReceipts }, set: { model.setReceipts(delivery: model.deliveryReceipts, read: $0) }))
+                    if BiometricVault.available {
+                        Toggle("Unlock with \(BiometricVault.name)", isOn: Binding(get: { model.faceIDEnabled }, set: { model.setFaceID($0) }))
+                    }
                     Picker("Disappearing messages in new chats", selection: Binding(
                         get: { DisappearOption.from(model.defaultDisappear) },
                         set: { model.setDefaultDisappear($0.seconds) }
@@ -58,7 +77,7 @@ struct SettingsView: View {
                         Text("1 hour").tag(60)
                     }
                 } header: { Text("Privacy") } footer: {
-                    Text("With \"Let new people message me\" off, only people you've added can reach you; anyone else's messages are dropped without a trace. Undertone also locks whenever your iPhone locks.")
+                    Text("With \"Let new people message me\" off, only people you've added can reach you; anyone else's messages are dropped without a trace. Read receipts tell senders when you've seen their message (off by default). Turning \(BiometricVault.name) off deletes the stored passphrase; you'll type it each time. Undertone also locks whenever your iPhone locks.")
                 }
 
                 Section {
@@ -111,7 +130,8 @@ struct SettingsView: View {
                 Text("Your account, chats and keys are destroyed for good. Contacts will need your new number.")
             }
             .sheet(isPresented: $showOwnerSetup) { OwnerSetupView().environmentObject(model) }
-            .onAppear { model.notice = nil; model.errorText = nil; lastError = model.lastError() }
+            .onAppear { model.notice = nil; model.errorText = nil; lastError = model.lastError(); nameDraft = model.displayName }
+            .animation(.easeInOut, value: nameDraft)
         }
     }
 }

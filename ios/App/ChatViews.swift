@@ -4,38 +4,69 @@ import SwiftUI
 struct ChatsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var search = ""
+    @State private var hits: [SearchHit] = []
     @State private var adding = false
     @State private var showOwner = false
     @State private var showOwnerSetup = false
     @State private var torInfo: String?
     @State private var showSettings = false
+    @State private var pendingDelete: ContactInfo?
 
     private var shown: [ContactInfo] {
-        search.isEmpty ? model.contacts : model.contacts.filter { $0.name.localizedCaseInsensitiveContains(search) }
+        guard !search.isEmpty else { return model.contacts }
+        return model.contacts.filter {
+            $0.name.localizedCaseInsensitiveContains(search) || ($0.sharedName ?? "").localizedCaseInsensitiveContains(search)
+        }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             List {
-                ForEach(shown, id: \.accountNumber) { c in
-                    NavigationLink(value: c) { ChatRow(contact: c, unread: model.unread[c.accountNumber] ?? 0) }
-                        .listRowBackground(Theme.bg)
-                        .listRowSeparatorTint(Theme.line)
+                if !search.isEmpty && !shown.isEmpty {
+                    Section("Chats") { rows }
+                } else if search.isEmpty {
+                    rows
+                }
+                if !hits.isEmpty {
+                    Section("Messages") {
+                        ForEach(hits, id: \.message.id) { h in
+                            if let c = model.contacts.first(where: { $0.accountNumber == h.accountNumber }) {
+                                NavigationLink(value: c) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(h.contactName).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.fg)
+                                        Text(h.message.text).font(.subheadline).foregroundStyle(Theme.muted).lineLimit(2)
+                                    }
+                                }
+                                .listRowBackground(Theme.bg)
+                            }
+                        }
+                    }
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .searchable(text: $search, prompt: "Search chats")
+            .searchable(text: $search, prompt: "Search chats and messages")
+            .onChange(of: search) { _, q in
+                withAnimation(.easeInOut(duration: 0.2)) { hits = model.search(q) }
+            }
+            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: model.contacts.map(\.accountNumber))
             .overlay {
                 if model.contacts.isEmpty {
-                    ContentUnavailableView("No chats yet", systemImage: "person.2",
-                                           description: Text("Tap New chat and enter someone's account number. Your own number is in Settings."))
+                    ContentUnavailableView {
+                        Label("No chats yet", systemImage: "bubble.left.and.bubble.right")
+                            .symbolEffect(.pulse)
+                    } description: {
+                        Text("Tap New chat and enter someone's account number. Your own number is in Settings.")
+                    }
                 }
             }
             VStack(spacing: 12) {
                 Label("No names or previews leave this phone. Notifications are off.", systemImage: "lock")
                     .font(.footnote).foregroundStyle(Theme.muted)
-                Button { adding = true } label: { Label("New chat", systemImage: "plus") }
+                Button {
+                    adding = true
+                    Haptics.tap()
+                } label: { Label("New chat", systemImage: "square.and.pencil") }
                     .buttonStyle(PrimaryButtonStyle())
             }
             .padding(.horizontal, 20).padding(.bottom, 12)
@@ -85,44 +116,113 @@ struct ChatsView: View {
         } message: {
             Text(torInfo ?? "")
         }
+        .confirmationDialog("Delete this chat?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
+            Button("Delete chat and messages", role: .destructive) {
+                if let c = pendingDelete { withAnimation { model.deleteChat(c) } }
+                pendingDelete = nil
+            }
+        } message: {
+            Text("Every message and the encryption session are deleted from this iPhone.")
+        }
         .sheet(isPresented: $showOwner) { OwnerView().environmentObject(model) }
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(model) }
         .sheet(isPresented: $showOwnerSetup) { OwnerSetupView().environmentObject(model) }
+    }
+
+    @ViewBuilder private var rows: some View {
+        ForEach(shown, id: \.accountNumber) { c in
+            NavigationLink(value: c) { ChatRow(contact: c) }
+                .listRowBackground(Theme.bg)
+                .listRowSeparatorTint(Theme.line)
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    Button {
+                        model.pin(c, !c.pinned)
+                        Haptics.soft()
+                    } label: { Label(c.pinned ? "Unpin" : "Pin", systemImage: c.pinned ? "pin.slash" : "pin") }
+                        .tint(Theme.accent)
+                    if c.unread > 0 {
+                        Button { model.markRead(c) } label: { Label("Read", systemImage: "checkmark.message") }
+                            .tint(Theme.ok)
+                    }
+                }
+                .swipeActions(edge: .trailing) {
+                    Button(role: .destructive) { pendingDelete = c } label: { Label("Delete", systemImage: "trash") }
+                }
+        }
     }
 }
 
 struct ChatRow: View {
     let contact: ContactInfo
-    let unread: Int
 
     var body: some View {
         HStack(spacing: 12) {
             Avatar(name: contact.name)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(contact.name).font(.headline).foregroundStyle(Theme.fg)
+                    Text(contact.name).font(.headline).foregroundStyle(Theme.fg).lineLimit(1)
                     if contact.verified {
-                        Image(systemName: "checkmark.shield").foregroundStyle(Theme.ok).accessibilityLabel("Verified")
+                        Image(systemName: "checkmark.shield.fill").font(.caption).foregroundStyle(Theme.ok).accessibilityLabel("Verified")
+                    }
+                    if contact.pinned {
+                        Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Theme.muted).accessibilityLabel("Pinned")
+                    }
+                    Spacer(minLength: 4)
+                    if let at = contact.lastAt {
+                        Text(TimeLabel.short(at)).font(.caption).foregroundStyle(contact.unread > 0 ? Theme.accent : Theme.muted)
                     }
                 }
-                if !contact.verified {
-                    Label("Not verified yet", systemImage: "exclamationmark.triangle")
-                        .font(.subheadline).foregroundStyle(Theme.warn)
-                } else if let s = contact.disappearAfterSecs {
-                    Label("Disappearing · \(DisappearOption.label(s))", systemImage: "timer")
-                        .font(.subheadline).foregroundStyle(Theme.muted)
-                } else if unread > 0 {
-                    Text(unread == 1 ? "1 new message" : "\(unread) new messages")
-                        .font(.subheadline).foregroundStyle(Theme.muted)
+                HStack(spacing: 6) {
+                    preview
+                    Spacer(minLength: 4)
+                    if contact.unread > 0 {
+                        Text("\(contact.unread)")
+                            .font(.caption.bold())
+                            .monospacedDigit()
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Theme.accent).foregroundStyle(Theme.onAccent).clipShape(Capsule())
+                            .transition(.scale.combined(with: .opacity))
+                    }
                 }
-            }
-            Spacer()
-            if unread > 0 {
-                Text("\(unread)").font(.caption.bold()).padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Theme.accent).foregroundStyle(Theme.onAccent).clipShape(Capsule())
             }
         }
         .padding(.vertical, 6)
+        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: contact.unread)
+    }
+
+    @ViewBuilder private var preview: some View {
+        if let text = contact.lastText {
+            HStack(spacing: 4) {
+                if contact.lastOutgoing { Text("You:").foregroundStyle(Theme.muted) }
+                Text(text).foregroundStyle(contact.unread > 0 ? Theme.fg : Theme.muted)
+            }
+            .font(.subheadline)
+            .lineLimit(1)
+        } else if !contact.verified {
+            Label("Not verified yet", systemImage: "exclamationmark.triangle").font(.subheadline).foregroundStyle(Theme.warn)
+        } else {
+            Text("Say hello 👋").font(.subheadline).foregroundStyle(Theme.muted)
+        }
+    }
+}
+
+/// Human times: "14:05", "Yesterday", "Mon", "3 Nov".
+enum TimeLabel {
+    static func short(_ unix: UInt64) -> String {
+        let d = Date(timeIntervalSince1970: TimeInterval(unix))
+        let cal = Calendar.current
+        if cal.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
+        if cal.isDateInYesterday(d) { return "Yesterday" }
+        if let days = cal.dateComponents([.day], from: d, to: Date()).day, days < 7 { return d.formatted(.dateTime.weekday(.abbreviated)) }
+        return d.formatted(.dateTime.day().month(.abbreviated))
+    }
+
+    static func day(_ unix: UInt64) -> String {
+        let d = Date(timeIntervalSince1970: TimeInterval(unix))
+        let cal = Calendar.current
+        if cal.isDateInToday(d) { return "Today" }
+        if cal.isDateInYesterday(d) { return "Yesterday" }
+        return d.formatted(date: .complete, time: .omitted)
     }
 }
 
@@ -270,67 +370,88 @@ struct ConversationView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmDelete = false
+    @State private var replyingTo: MessageItem?
+    @State private var editing: MessageItem?
+    @State private var deleteTarget: MessageItem?
     @Environment(\.dismiss) private var dismissChat
+
+    static let reactions = ["❤️", "👍", "😂", "😮", "😢", "🙏"]
+    /// Show a counter when a message gets close to the size of one envelope.
+    private let warnAt = 2_000
+    private let limit = 2_900
 
     private var current: ContactInfo {
         model.contacts.first { $0.accountNumber == contact.accountNumber } ?? contact
     }
     private var items: [MessageItem] { model.messages[contact.accountNumber] ?? [] }
+    private var draftBytes: Int { draft.utf8.count }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 8) {
-                        Text("End-to-end encrypted, post-quantum. Sent over Tor inside constant cover traffic.")
+                    LazyVStack(spacing: 6) {
+                        Label("End-to-end encrypted, post-quantum. Sent over Tor inside constant decoy traffic.", systemImage: "lock.fill")
                             .font(.caption).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
                             .padding(10).background(Theme.panel).clipShape(RoundedRectangle(cornerRadius: 12))
                             .padding(.bottom, 8)
-                        ForEach(items, id: \.id) { m in
-                            Bubble(message: m)
-                                .id(m.id)
-                                .contextMenu {
-                                    Button(role: .destructive) { model.delete(m, in: current) } label: { Label("Delete", systemImage: "trash") }
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, m in
+                            if index == 0 || !Calendar.current.isDate(date(m), inSameDayAs: date(items[index - 1])) {
+                                Text(TimeLabel.day(m.at))
+                                    .font(.caption.weight(.semibold)).foregroundStyle(Theme.muted)
+                                    .padding(.horizontal, 10).padding(.vertical, 4)
+                                    .background(Theme.panel).clipShape(Capsule())
+                                    .padding(.vertical, 6)
+                            }
+                            Bubble(message: m, onTapReply: { target in
+                                if let t = items.first(where: { $0.uid == target }) {
+                                    withAnimation(.easeInOut) { proxy.scrollTo(t.id, anchor: .center) }
                                 }
+                            })
+                            .id(m.id)
+                            .onTapGesture(count: 2) { toggleHeart(m) }
+                            .contextMenu { menu(for: m) }
+                            .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                                    removal: .scale(scale: 0.8).combined(with: .opacity)))
                         }
                     }
                     .padding(16)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.82), value: items.map(\.id))
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .onChange(of: items.count) { _, _ in
-                    if let last = items.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+                    if let last = items.last { withAnimation(.spring(response: 0.35)) { proxy.scrollTo(last.id, anchor: .bottom) } }
                 }
+                .onAppear { if let last = items.last { proxy.scrollTo(last.id, anchor: .bottom) } }
             }
             .privacySensitive()
-            if let e = model.errorText { Text(e).font(.footnote).foregroundStyle(Theme.warn).padding(.horizontal) }
-            HStack(alignment: .bottom, spacing: 8) {
-                ComposerTextView(text: $draft, placeholder: "Message")
-                    .frame(minHeight: 44)
-                    .background(Theme.panel)
-                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(Theme.line))
-                    .clipShape(RoundedRectangle(cornerRadius: 22))
-                Button {
-                    let text = draft
-                    if model.send(text, to: current) { draft = "" }
-                } label: {
-                    Image(systemName: "arrow.right").font(.headline)
-                        .frame(width: 48, height: 48).background(Theme.accent).foregroundStyle(Theme.onAccent).clipShape(Circle())
-                }
-                .accessibilityLabel("Send")
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if let e = model.errorText, !e.isEmpty {
+                Text(e).font(.footnote).foregroundStyle(Theme.warn).padding(.horizontal).transition(.opacity)
             }
-            .padding(12)
-            .background(Theme.bg)
+            composer
         }
         .background(Theme.bg)
         .navigationTitle(current.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 0) {
+                    Text(current.name).font(.headline).foregroundStyle(Theme.fg)
+                    if let shared = current.sharedName, shared != current.name {
+                        Text("“\(shared)”").font(.caption2).foregroundStyle(Theme.muted)
+                    } else if current.verified {
+                        Text("Verified").font(.caption2).foregroundStyle(Theme.ok)
+                    } else {
+                        Text("Not verified").font(.caption2).foregroundStyle(Theme.warn)
+                    }
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
                     ForEach(DisappearOption.allCases, id: \.self) { o in
                         Button(DisappearOption.label(o.seconds)) { model.setDisappearing(current, seconds: o.seconds) }
                     }
-                } label: { Image(systemName: "timer") }
+                } label: { Image(systemName: current.disappearAfterSecs == nil ? "timer" : "timer.circle.fill") }
                     .accessibilityLabel("Disappearing messages: \(DisappearOption.label(current.disappearAfterSecs))")
                 Button { showSafety = true } label: {
                     Image(systemName: current.verified ? "checkmark.shield.fill" : "shield")
@@ -338,6 +459,9 @@ struct ConversationView: View {
                 }
                 .accessibilityLabel("Compare safety number")
                 Menu {
+                    Button { model.pin(current, !current.pinned) } label: {
+                        Label(current.pinned ? "Unpin" : "Pin", systemImage: current.pinned ? "pin.slash" : "pin")
+                    }
                     Button { newName = current.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Delete chat", systemImage: "trash") }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -359,33 +483,203 @@ struct ConversationView: View {
         } message: {
             Text("Deletes every message and the encryption session with \(current.name). To talk again, add them again.")
         }
+        .confirmationDialog("Delete message?", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }), titleVisibility: .visible) {
+            if let m = deleteTarget, m.outgoing, m.uid != nil {
+                Button("Delete for everyone", role: .destructive) { model.deleteForEveryone(m, in: current); deleteTarget = nil }
+            }
+            if let m = deleteTarget {
+                Button("Delete for me", role: .destructive) { withAnimation { model.delete(m, in: current) }; deleteTarget = nil }
+            }
+        }
         .onAppear { model.open(contact) }
         .onDisappear { model.close() }
+    }
+
+    private func date(_ m: MessageItem) -> Date { Date(timeIntervalSince1970: TimeInterval(m.at)) }
+
+    private func toggleHeart(_ m: MessageItem) {
+        guard m.uid != nil else { return }
+        model.react(m, m.myReaction == "❤️" ? nil : "❤️", in: current)
+    }
+
+    @ViewBuilder private func menu(for m: MessageItem) -> some View {
+        if m.uid != nil {
+            ControlGroup {
+                ForEach(Self.reactions, id: \.self) { e in
+                    Button(e) { model.react(m, m.myReaction == e ? nil : e, in: current) }
+                }
+            }
+            .controlGroupStyle(.compactMenu)
+            Button { withAnimation(.spring) { editing = nil; replyingTo = m } } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+        }
+        Button { ExpiringPasteboard.copy(m.text); Haptics.success() } label: { Label("Copy", systemImage: "doc.on.doc") }
+        if m.outgoing && m.uid != nil {
+            Button {
+                withAnimation(.spring) { replyingTo = nil; editing = m; draft = m.text }
+            } label: { Label("Edit", systemImage: "pencil") }
+        }
+        Button(role: .destructive) { deleteTarget = m } label: { Label("Delete", systemImage: "trash") }
+    }
+
+    private var composer: some View {
+        VStack(spacing: 6) {
+            if let r = replyingTo ?? editing {
+                HStack(spacing: 10) {
+                    Rectangle().fill(Theme.accent).frame(width: 3).clipShape(Capsule())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(editing != nil ? "Editing" : (r.outgoing ? "Replying to yourself" : "Replying to \(current.name)"))
+                            .font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
+                        Text(r.text).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        withAnimation(.spring) {
+                            if editing != nil { draft = "" }
+                            replyingTo = nil
+                            editing = nil
+                        }
+                    } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted) }
+                        .accessibilityLabel("Cancel")
+                }
+                .frame(height: 36)
+                .padding(.horizontal, 14)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                ComposerTextView(text: $draft, placeholder: "Message")
+                    .frame(minHeight: 44)
+                    .background(Theme.panel)
+                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(draftBytes > limit ? Theme.warn : Theme.line))
+                    .clipShape(RoundedRectangle(cornerRadius: 22))
+                Button(action: submit) {
+                    Image(systemName: editing != nil ? "checkmark" : "arrow.up")
+                        .font(.headline)
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 44, height: 44)
+                        .background(canSend ? Theme.accent : Theme.panel2)
+                        .foregroundStyle(canSend ? Theme.onAccent : Theme.muted)
+                        .clipShape(Circle())
+                        .scaleEffect(canSend ? 1 : 0.9)
+                }
+                .accessibilityLabel(editing != nil ? "Save edit" : "Send")
+                .disabled(!canSend)
+                .animation(.spring(response: 0.3, dampingFraction: 0.6), value: canSend)
+            }
+            if draftBytes > warnAt {
+                Text("\(max(0, limit - draftBytes)) left")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(draftBytes > limit ? Theme.warn : Theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, 60)
+            }
+        }
+        .padding(12)
+        .background(Theme.bg)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: replyingTo?.id)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: editing?.id)
+    }
+
+    private var canSend: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draftBytes <= limit
+    }
+
+    private func submit() {
+        let text = draft
+        if let m = editing {
+            if model.edit(m, to: text, in: current) {
+                draft = ""
+                editing = nil
+            }
+        } else if model.send(text, to: current, replyTo: replyingTo?.uid) {
+            draft = ""
+            replyingTo = nil
+        }
     }
 }
 
 struct Bubble: View {
     let message: MessageItem
+    var onTapReply: (String) -> Void = { _ in }
 
     var body: some View {
         HStack {
             if message.outgoing { Spacer(minLength: 48) }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(message.text).foregroundStyle(Theme.fg)
-                Text(meta).font(.caption2).foregroundStyle(Theme.muted)
+            VStack(alignment: message.outgoing ? .trailing : .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let preview = message.replyPreview, let target = message.replyTo {
+                        Button { onTapReply(target) } label: {
+                            HStack(spacing: 8) {
+                                Rectangle().fill(Theme.accent).frame(width: 3).clipShape(Capsule())
+                                Text(preview).font(.caption).foregroundStyle(Theme.muted).lineLimit(2)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(6)
+                            .background(Color.black.opacity(0.18))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Reply to: \(preview)")
+                    }
+                    Text(message.text).foregroundStyle(Theme.fg)
+                    HStack(spacing: 4) {
+                        if message.edited { Text("edited").italic() }
+                        Text(Date(timeIntervalSince1970: TimeInterval(message.at)).formatted(date: .omitted, time: .shortened))
+                        if let exp = message.expiresAt {
+                            Image(systemName: "timer")
+                            Text(remaining(exp))
+                        }
+                        if message.outgoing { Ticks(status: message.status) }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(message.outgoing ? Theme.mine : Theme.panel2)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                reactions
             }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(message.outgoing ? Theme.mine : Theme.panel2)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             if !message.outgoing { Spacer(minLength: 48) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var reactions: some View {
+        let shown = [message.theirReaction, message.myReaction].compactMap { $0 }
+        if !shown.isEmpty {
+            HStack(spacing: 2) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, e in Text(e).font(.footnote) }
+            }
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(Theme.panel)
+            .overlay(Capsule().stroke(Theme.line))
+            .clipShape(Capsule())
+            .offset(y: -6)
+            .transition(.scale(scale: 0.3).combined(with: .opacity))
         }
     }
 
-    private var meta: String {
-        let time = Date(timeIntervalSince1970: TimeInterval(message.at)).formatted(date: .omitted, time: .shortened)
-        guard let exp = message.expiresAt else { return time }
+    private func remaining(_ exp: UInt64) -> String {
         let left = max(0, Int(exp) - Int(Date().timeIntervalSince1970))
-        return "\(time) · disappears in \(left / 60) min"
+        if left >= 86_400 { return "\(left / 86_400)d" }
+        if left >= 3600 { return "\(left / 3600)h" }
+        return "\(max(1, left / 60))m"
+    }
+}
+
+/// ✓ sent · ✓✓ delivered · ✓✓ (accent) read.
+struct Ticks: View {
+    let status: UInt8
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Image(systemName: "checkmark")
+            if status >= 1 { Image(systemName: "checkmark").offset(x: 4) }
+        }
+        .font(.system(size: 9, weight: .bold))
+        .foregroundStyle(status >= 2 ? Theme.accent : Theme.muted)
+        .frame(width: 14, alignment: .leading)
+        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: status)
+        .accessibilityLabel(status >= 2 ? "Read" : (status == 1 ? "Delivered" : "Sent"))
     }
 }
 

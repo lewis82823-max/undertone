@@ -45,7 +45,9 @@ struct RootView: View {
             case .noSecureEnclave:
                 NoEnclaveView()
             case .create:
-                CreateAccountView()
+                CreateAccountView().transition(.opacity)
+            case .intro:
+                IntroView().transition(.move(edge: .trailing).combined(with: .opacity))
             case .unlock:
                 UnlockView()
             case .ready:
