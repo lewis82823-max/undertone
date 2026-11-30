@@ -534,3 +534,114 @@ fn contact_list_and_contact_keys_round_trip() {
     assert!(s.contact_key(b.number()).unwrap().is_none());
     assert_eq!(s.contacts().unwrap().len(), 1);
 }
+
+/* ---------------------------- schema version 2 ---------------------------- */
+
+#[test]
+fn a_version_1_database_is_upgraded_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let c = someone();
+    {
+        let s = create(dir.path(), &ks);
+        s.insert_message(c, false, b"old message", 10, None).unwrap();
+        // Turn it back into a version-1 database.
+        s.conn
+            .execute_batch(
+                "DROP INDEX messages_by_uid;
+                 ALTER TABLE messages DROP COLUMN uid; ALTER TABLE messages DROP COLUMN reply_to;
+                 ALTER TABLE messages DROP COLUMN status; ALTER TABLE messages DROP COLUMN edited;
+                 ALTER TABLE messages DROP COLUMN my_reaction; ALTER TABLE messages DROP COLUMN their_reaction;
+                 ALTER TABLE messages DROP COLUMN read; DROP TABLE contact_extra;
+                 UPDATE meta SET v = 1 WHERE k = 'schema_version';",
+            )
+            .unwrap();
+    }
+    let s = Store::open(dir.path(), PASS, &ks).unwrap();
+    let m = s.messages(c).unwrap();
+    assert_eq!(m.len(), 1);
+    assert_eq!(&m[0].body[..], b"old message");
+    assert!(m[0].uid.is_none() && m[0].read && m[0].status == 0);
+    let v: i64 = s.conn.query_row("SELECT v FROM meta WHERE k = 'schema_version'", [], |r| r.get(0)).unwrap();
+    assert_eq!(v, 2);
+    s.set_pinned(c, true).unwrap(); // the new table exists
+}
+
+#[test]
+fn ids_edits_deletes_receipts_reactions_unread_search_pins() {
+    let dir = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let s = create(dir.path(), &ks);
+    let (alice, bob) = (someone(), someone());
+    let msg = |contact, outgoing, body: &'static [u8], uid: u8, reply: Option<u8>, read| NewMessage {
+        contact,
+        outgoing,
+        body,
+        at: 100,
+        expires_at: None,
+        uid: Some([uid; 16]),
+        reply_to: reply.map(|r| [r; 16]),
+        read,
+    };
+    s.insert_chat_message(&msg(alice, true, b"hello Alice", 1, None, true)).unwrap();
+    s.insert_chat_message(&msg(alice, false, b"hi! Lunch tomorrow?", 2, Some(1), false)).unwrap();
+    s.insert_chat_message(&msg(alice, false, b"or dinner", 3, None, false)).unwrap();
+    s.insert_chat_message(&msg(bob, false, b"LUNCH plans?", 4, None, false)).unwrap();
+
+    // Reply link and lookups by id, with the sender side checked.
+    let m = s.message_by_uid(alice, &[2; 16], false).unwrap().unwrap();
+    assert_eq!(m.reply_to, Some([1; 16]));
+    assert!(s.message_by_uid(alice, &[2; 16], true).unwrap().is_none(), "wrong side");
+    assert!(s.message_by_uid(bob, &[2; 16], false).unwrap().is_none(), "wrong chat");
+
+    // Edits only touch the sender's own message.
+    assert!(!s.edit_message(alice, &[2; 16], true, b"forged").unwrap());
+    assert!(s.edit_message(alice, &[2; 16], false, b"hi! Lunch on Friday?").unwrap());
+    let m = s.message_by_uid(alice, &[2; 16], false).unwrap().unwrap();
+    assert!(m.edited && &m.body[..] == b"hi! Lunch on Friday?");
+
+    // Receipts only raise the status.
+    s.raise_status(alice, &[[1; 16]], 2).unwrap();
+    s.raise_status(alice, &[[1; 16]], 1).unwrap();
+    assert_eq!(s.message_by_uid(alice, &[1; 16], true).unwrap().unwrap().status, 2);
+
+    // Reactions.
+    s.set_reaction(alice, &[1; 16], false, Some("👍")).unwrap();
+    s.set_reaction(alice, &[2; 16], true, Some("❤️")).unwrap();
+    assert_eq!(s.message_by_uid(alice, &[1; 16], true).unwrap().unwrap().their_reaction.as_deref(), Some("👍"));
+    s.set_reaction(alice, &[2; 16], true, None).unwrap();
+    assert!(s.message_by_uid(alice, &[2; 16], false).unwrap().unwrap().my_reaction.is_none());
+
+    // Unread counts and marking read.
+    let mut counts = s.unread_counts().unwrap();
+    counts.sort_by_key(|(a, _)| a.as_u64());
+    assert_eq!(counts.iter().map(|(_, n)| *n).sum::<u32>(), 3);
+    let mut read = s.mark_read(alice).unwrap();
+    read.sort();
+    assert_eq!(read, vec![[2; 16], [3; 16]]);
+    assert!(s.mark_read(alice).unwrap().is_empty());
+    assert_eq!(s.unread_counts().unwrap(), vec![(bob, 1)]);
+
+    // Search across chats, case-insensitive; last message per chat.
+    assert_eq!(s.search_messages("lunch", 10).unwrap().len(), 2);
+    assert!(s.search_messages("   ", 10).unwrap().is_empty());
+    let mut last: Vec<_> = s.last_messages().unwrap().into_iter().map(|m| m.uid.unwrap()[0]).collect();
+    last.sort();
+    assert_eq!(last, vec![3, 4]);
+
+    // Delete for everyone: only the sender's own message, and it's gone.
+    assert!(!s.delete_message_by_uid(alice, &[3; 16], true).unwrap());
+    assert!(s.delete_message_by_uid(alice, &[3; 16], false).unwrap());
+    assert!(s.message_by_uid(alice, &[3; 16], false).unwrap().is_none());
+
+    // Pins, shared names, settings.
+    s.set_pinned(alice, true).unwrap();
+    s.set_profile_name(alice, Some("Alice W.")).unwrap();
+    s.set_profile_name(bob, Some("Bob")).unwrap();
+    let mut extras = s.contact_extras().unwrap();
+    extras.sort_by_key(|(a, _, _)| a.as_u64());
+    assert!(extras.contains(&(alice, true, Some("Alice W.".into()))) && extras.contains(&(bob, false, Some("Bob".into()))));
+    s.set_setting("display_name", b"Me").unwrap();
+    assert_eq!(s.setting("display_name").unwrap().as_deref(), Some(&b"Me"[..]));
+    assert!(s.setting("missing").unwrap().is_none());
+}

@@ -73,7 +73,7 @@ use crate::session::Session;
 use crate::Error;
 
 const KEYFILE: &str = "undertone.keys";
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const HKDF_SALT: &[u8] = b"undertone/v1/storage/db-key";
 
 fn db_name(generation: u64) -> String {
@@ -123,6 +123,69 @@ pub struct StoredMessage {
     pub at: u64,
     /// Unix time (seconds) after which it must be deleted, if disappearing.
     pub expires_at: Option<u64>,
+    /// Message id shared by both phones (replies, edits, deletes and reactions
+    /// refer to it). `None` for messages from before ids existed.
+    pub uid: Option<[u8; 16]>,
+    /// The message this one replies to.
+    pub reply_to: Option<[u8; 16]>,
+    /// Outgoing: 0 sent, 1 delivered, 2 read.
+    pub status: u8,
+    /// The sender edited it.
+    pub edited: bool,
+    /// Our reaction.
+    pub my_reaction: Option<String>,
+    /// Their reaction.
+    pub their_reaction: Option<String>,
+    /// Incoming: we've seen it.
+    pub read: bool,
+}
+
+/// A message to store (see [`Store::insert_chat_message`]).
+pub struct NewMessage<'a> {
+    /// Contact.
+    pub contact: AccountNumber,
+    /// We sent it.
+    pub outgoing: bool,
+    /// Text.
+    pub body: &'a [u8],
+    /// Unix seconds.
+    pub at: u64,
+    /// When it disappears.
+    pub expires_at: Option<u64>,
+    /// Shared message id.
+    pub uid: Option<[u8; 16]>,
+    /// Replied-to message id.
+    pub reply_to: Option<[u8; 16]>,
+    /// Already seen (always true for outgoing).
+    pub read: bool,
+}
+
+const MESSAGE_COLUMNS: &str = "id, contact, outgoing, body, at, expires_at, uid, reply_to, status, edited, my_reaction, their_reaction, read";
+
+fn uid_of(v: Option<Vec<u8>>) -> Option<[u8; 16]> {
+    v.and_then(|b| <[u8; 16]>::try_from(b.as_slice()).ok())
+}
+
+fn message_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMessage> {
+    let contact: i64 = r.get(1)?;
+    let at: i64 = r.get(4)?;
+    let exp: Option<i64> = r.get(5)?;
+    let bad = |i| rusqlite::Error::IntegralValueOutOfRange(i, 0);
+    Ok(StoredMessage {
+        id: r.get(0)?,
+        contact: u64::try_from(contact).ok().and_then(|c| AccountNumber::from_u64(c).ok()).ok_or_else(|| bad(1))?,
+        outgoing: r.get(2)?,
+        body: Zeroizing::new(r.get::<_, Vec<u8>>(3)?),
+        at: u64::try_from(at).map_err(|_| bad(4))?,
+        expires_at: exp.map(u64::try_from).transpose().map_err(|_| bad(5))?,
+        uid: uid_of(r.get(6)?),
+        reply_to: uid_of(r.get(7)?),
+        status: u8::try_from(r.get::<_, i64>(8)?).unwrap_or(0),
+        edited: r.get(9)?,
+        my_reaction: r.get(10)?,
+        their_reaction: r.get(11)?,
+        read: r.get(12)?,
+    })
 }
 
 impl core::fmt::Debug for StoredMessage {
@@ -289,13 +352,36 @@ fn init_schema(conn: &Connection) -> Result<(), Error> {
     let existing: Option<i64> = st(conn
         .query_row("SELECT v FROM meta WHERE k = 'schema_version'", [], |r| r.get(0))
         .optional())?;
-    match existing {
+    let mut version = match existing {
         None => {
-            st(conn.execute("INSERT INTO meta (k, v) VALUES ('schema_version', ?1)", [SCHEMA_VERSION]))?;
+            st(conn.execute("INSERT INTO meta (k, v) VALUES ('schema_version', 1)", []))?;
+            1
         }
-        Some(SCHEMA_VERSION) => {}
-        Some(_) => return Err(Error::Storage), // made by a newer app version
+        Some(v) if v > SCHEMA_VERSION => return Err(Error::Storage), // made by a newer app version
+        Some(v) => v,
+    };
+    // Step-by-step upgrades, each in one transaction.
+    if version == 1 {
+        st(conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE messages ADD COLUMN uid BLOB;
+             ALTER TABLE messages ADD COLUMN reply_to BLOB;
+             ALTER TABLE messages ADD COLUMN status INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE messages ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE messages ADD COLUMN my_reaction TEXT;
+             ALTER TABLE messages ADD COLUMN their_reaction TEXT;
+             ALTER TABLE messages ADD COLUMN read INTEGER NOT NULL DEFAULT 1;
+             CREATE INDEX IF NOT EXISTS messages_by_uid ON messages (contact, uid);
+             CREATE TABLE IF NOT EXISTS contact_extra (
+                 account INTEGER PRIMARY KEY,
+                 pinned INTEGER NOT NULL DEFAULT 0,
+                 profile_name TEXT);
+             UPDATE meta SET v = 2 WHERE k = 'schema_version';
+             COMMIT;",
+        ))?;
+        version = 2;
     }
+    debug_assert_eq!(version, SCHEMA_VERSION);
     Ok(())
 }
 
@@ -764,6 +850,7 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
         st(tx.execute("DELETE FROM sessions WHERE account = ?1", [a]))?;
         st(tx.execute("DELETE FROM contact_keys WHERE account = ?1", [a]))?;
         st(tx.execute("DELETE FROM contacts WHERE account = ?1", [a]))?;
+        st(tx.execute("DELETE FROM contact_extra WHERE account = ?1", [a]))?;
         st(tx.commit())
     }
 
@@ -847,34 +934,184 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
         at: u64,
         expires_at: Option<u64>,
     ) -> Result<i64, Error> {
+        self.insert_chat_message(&NewMessage { contact, outgoing, body, at, expires_at, uid: None, reply_to: None, read: true })
+    }
+
+    /// Stores a message with its id, reply and read state.
+    pub fn insert_chat_message(&self, m: &NewMessage<'_>) -> Result<i64, Error> {
         st(self.conn.execute(
-            "INSERT INTO messages (contact, outgoing, body, at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![i64_of(contact.as_u64())?, outgoing, body, i64_of(at)?, expires_at.map(i64_of).transpose()?],
+            "INSERT INTO messages (contact, outgoing, body, at, expires_at, uid, reply_to, read) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                i64_of(m.contact.as_u64())?,
+                m.outgoing,
+                m.body,
+                i64_of(m.at)?,
+                m.expires_at.map(i64_of).transpose()?,
+                m.uid.as_ref().map(|u| u.as_slice()),
+                m.reply_to.as_ref().map(|u| u.as_slice()),
+                m.read || m.outgoing,
+            ],
         ))?;
         Ok(self.conn.last_insert_rowid())
     }
 
     /// All messages with a contact, oldest first.
     pub fn messages(&self, contact: AccountNumber) -> Result<Vec<StoredMessage>, Error> {
-        let mut stmt = st(self.conn.prepare(
-            "SELECT id, outgoing, body, at, expires_at FROM messages WHERE contact = ?1 ORDER BY id",
-        ))?;
-        let rows = st(stmt.query_map([i64_of(contact.as_u64())?], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, Zeroizing::new(r.get::<_, Vec<u8>>(2)?), r.get::<_, i64>(3)?, r.get::<_, Option<i64>>(4)?))
-        }))?;
+        let mut stmt = st(self.conn.prepare(&format!("SELECT {MESSAGE_COLUMNS} FROM messages WHERE contact = ?1 ORDER BY id")))?;
+        let rows = st(stmt.query_map([i64_of(contact.as_u64())?], message_from_row))?;
+        rows.map(st).collect()
+    }
+
+    /// The message with this id in a chat, sent by us (`outgoing`) or by them.
+    pub fn message_by_uid(&self, contact: AccountNumber, uid: &[u8; 16], outgoing: bool) -> Result<Option<StoredMessage>, Error> {
+        st(self
+            .conn
+            .query_row(
+                &format!("SELECT {MESSAGE_COLUMNS} FROM messages WHERE contact = ?1 AND uid = ?2 AND outgoing = ?3"),
+                params![i64_of(contact.as_u64())?, uid.as_slice(), outgoing],
+                message_from_row,
+            )
+            .optional())
+    }
+
+    /// Replaces a message's text (an edit). Only the sender's own messages:
+    /// `outgoing` says whose. Returns false if there's no such message.
+    pub fn edit_message(&self, contact: AccountNumber, uid: &[u8; 16], outgoing: bool, body: &[u8]) -> Result<bool, Error> {
+        Ok(st(self.conn.execute(
+            "UPDATE messages SET body = ?4, edited = 1 WHERE contact = ?1 AND uid = ?2 AND outgoing = ?3",
+            params![i64_of(contact.as_u64())?, uid.as_slice(), outgoing, body],
+        ))? > 0)
+    }
+
+    /// Deletes a message by id (delete for everyone). Bytes are zeroed in the file.
+    pub fn delete_message_by_uid(&self, contact: AccountNumber, uid: &[u8; 16], outgoing: bool) -> Result<bool, Error> {
+        Ok(st(self.conn.execute(
+            "DELETE FROM messages WHERE contact = ?1 AND uid = ?2 AND outgoing = ?3",
+            params![i64_of(contact.as_u64())?, uid.as_slice(), outgoing],
+        ))? > 0)
+    }
+
+    /// Raises the delivery status of our messages (never lowers it).
+    pub fn raise_status(&self, contact: AccountNumber, uids: &[[u8; 16]], status: u8) -> Result<(), Error> {
+        let c = i64_of(contact.as_u64())?;
+        for u in uids {
+            st(self.conn.execute(
+                "UPDATE messages SET status = ?3 WHERE contact = ?1 AND uid = ?2 AND outgoing = 1 AND status < ?3",
+                params![c, u.as_slice(), i64::from(status)],
+            ))?;
+        }
+        Ok(())
+    }
+
+    /// Sets (or clears) a reaction on a message in a chat, ours or theirs.
+    pub fn set_reaction(&self, contact: AccountNumber, uid: &[u8; 16], mine: bool, emoji: Option<&str>) -> Result<bool, Error> {
+        let col = if mine { "my_reaction" } else { "their_reaction" };
+        Ok(st(self.conn.execute(
+            &format!("UPDATE messages SET {col} = ?3 WHERE contact = ?1 AND uid = ?2"),
+            params![i64_of(contact.as_u64())?, uid.as_slice(), emoji],
+        ))? > 0)
+    }
+
+    /// Marks a chat's incoming messages as read; returns the ids that were unread.
+    pub fn mark_read(&self, contact: AccountNumber) -> Result<Vec<[u8; 16]>, Error> {
+        let c = i64_of(contact.as_u64())?;
+        let mut stmt = st(self.conn.prepare("SELECT uid FROM messages WHERE contact = ?1 AND outgoing = 0 AND read = 0"))?;
+        let uids: Vec<[u8; 16]> = st(stmt.query_map([c], |r| r.get::<_, Option<Vec<u8>>>(0)))?
+            .filter_map(|r| r.ok().and_then(uid_of))
+            .collect();
+        st(self.conn.execute("UPDATE messages SET read = 1 WHERE contact = ?1 AND outgoing = 0 AND read = 0", [c]))?;
+        Ok(uids)
+    }
+
+    /// Unread incoming messages per chat.
+    pub fn unread_counts(&self) -> Result<Vec<(AccountNumber, u32)>, Error> {
+        let mut stmt = st(self.conn.prepare("SELECT contact, COUNT(*) FROM messages WHERE outgoing = 0 AND read = 0 GROUP BY contact"))?;
+        let rows = st(stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))))?;
         let mut out = Vec::new();
         for row in rows {
-            let (id, outgoing, body, at, exp) = st(row)?;
-            out.push(StoredMessage {
-                id,
-                contact,
-                outgoing,
-                body,
-                at: u64::try_from(at).map_err(|_| Error::Malformed)?,
-                expires_at: exp.map(u64::try_from).transpose().map_err(|_| Error::Malformed)?,
-            });
+            let (c, n) = st(row)?;
+            if let Some(a) = u64::try_from(c).ok().and_then(|c| AccountNumber::from_u64(c).ok()) {
+                out.push((a, u32::try_from(n).unwrap_or(u32::MAX)));
+            }
         }
         Ok(out)
+    }
+
+    /// The newest message in each chat (for the chat list preview and order).
+    pub fn last_messages(&self) -> Result<Vec<StoredMessage>, Error> {
+        let mut stmt = st(self.conn.prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages WHERE id IN (SELECT MAX(id) FROM messages GROUP BY contact)"
+        )))?;
+        let rows = st(stmt.query_map([], message_from_row))?;
+        rows.map(st).collect()
+    }
+
+    /// Messages in every chat whose text contains `query` (case-insensitive).
+    /// Done here, on the decrypted rows, so nothing about the search is stored.
+    pub fn search_messages(&self, query: &str, limit: usize) -> Result<Vec<StoredMessage>, Error> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut stmt = st(self.conn.prepare(&format!("SELECT {MESSAGE_COLUMNS} FROM messages ORDER BY id DESC")))?;
+        let rows = st(stmt.query_map([], message_from_row))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let m = st(row)?;
+            if String::from_utf8_lossy(&m.body).to_lowercase().contains(&q) {
+                out.push(m);
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Pins or unpins a chat.
+    pub fn set_pinned(&self, account: AccountNumber, pinned: bool) -> Result<(), Error> {
+        st(self.conn.execute(
+            "INSERT INTO contact_extra (account, pinned) VALUES (?1, ?2) ON CONFLICT (account) DO UPDATE SET pinned = excluded.pinned",
+            params![i64_of(account.as_u64())?, pinned],
+        ))?;
+        Ok(())
+    }
+
+    /// The name a contact shares with us (their choice, may be absent).
+    pub fn set_profile_name(&self, account: AccountNumber, name: Option<&str>) -> Result<(), Error> {
+        st(self.conn.execute(
+            "INSERT INTO contact_extra (account, profile_name) VALUES (?1, ?2) ON CONFLICT (account) DO UPDATE SET profile_name = excluded.profile_name",
+            params![i64_of(account.as_u64())?, name],
+        ))?;
+        Ok(())
+    }
+
+    /// Pinned flag and shared name for every contact that has either.
+    pub fn contact_extras(&self) -> Result<Vec<(AccountNumber, bool, Option<String>)>, Error> {
+        let mut stmt = st(self.conn.prepare("SELECT account, pinned, profile_name FROM contact_extra"))?;
+        let rows = st(stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, r.get::<_, Option<String>>(2)?))))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (a, p, n) = st(row)?;
+            if let Some(a) = u64::try_from(a).ok().and_then(|a| AccountNumber::from_u64(a).ok()) {
+                out.push((a, p, n));
+            }
+        }
+        Ok(out)
+    }
+
+    /// A small setting kept inside the encrypted database (e.g. our display name).
+    pub fn set_setting(&self, key: &str, value: &[u8]) -> Result<(), Error> {
+        st(self.conn.execute(
+            "INSERT INTO meta (k, v) VALUES (?1, ?2) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
+            params![format!("setting.{key}"), value],
+        ))?;
+        Ok(())
+    }
+
+    /// Reads a setting saved with [`Store::set_setting`].
+    pub fn setting(&self, key: &str) -> Result<Option<Vec<u8>>, Error> {
+        st(self.conn.query_row("SELECT v FROM meta WHERE k = ?1", [format!("setting.{key}")], |r| r.get(0)).optional())
     }
 
     /// Deletes one message. Its bytes are zeroed in the file immediately.
