@@ -67,6 +67,21 @@ pub struct ContactInfo {
     pub last_at: Option<u64>,
     /// The newest message is ours.
     pub last_outgoing: bool,
+    /// Moved to Archived (hidden from the main list).
+    pub archived: bool,
+    /// Blocked: their messages are dropped.
+    pub blocked: bool,
+}
+
+/// A note in Saved Messages (never leaves the phone).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NoteItem {
+    /// Row id.
+    pub id: i64,
+    /// Text.
+    pub text: String,
+    /// Unix seconds.
+    pub at: u64,
 }
 
 /// A message, as shown in a conversation.
@@ -254,6 +269,8 @@ fn info(c: &Contact) -> ContactInfo {
         last_text: None,
         last_at: None,
         last_outgoing: false,
+        archived: false,
+        blocked: false,
     }
 }
 
@@ -561,8 +578,8 @@ impl Engine {
         let g = guard(&self.state);
         let u = g.as_ref().ok_or(UndertoneError::Locked)?;
         u.store.purge_expired(now())?;
-        let extras: HashMap<AccountNumber, (bool, Option<String>)> =
-            u.store.contact_extras()?.into_iter().map(|(a, p, n)| (a, (p, n))).collect();
+        let extras: HashMap<AccountNumber, undertone_core::storage::ContactFlags> =
+            u.store.contact_flags()?.into_iter().map(|f| (f.account, f)).collect();
         let unread: HashMap<AccountNumber, u32> = u.store.unread_counts()?.into_iter().collect();
         let last: HashMap<AccountNumber, undertone_core::storage::StoredMessage> =
             u.store.last_messages()?.into_iter().map(|m| (m.contact, m)).collect();
@@ -573,9 +590,11 @@ impl Engine {
             .map(|c| {
                 let a = c.identity.account;
                 let mut i = info(c);
-                if let Some((p, n)) = extras.get(&a) {
-                    i.pinned = *p;
-                    i.shared_name = n.clone();
+                if let Some(f) = extras.get(&a) {
+                    i.pinned = f.pinned;
+                    i.shared_name = f.profile_name.clone();
+                    i.archived = f.archived;
+                    i.blocked = f.blocked;
                 }
                 i.unread = unread.get(&a).copied().unwrap_or(0);
                 if let Some(m) = last.get(&a) {
@@ -596,6 +615,66 @@ impl Engine {
         let g = guard(&self.state);
         g.as_ref().ok_or(UndertoneError::Locked)?.store.set_pinned(a, pinned)?;
         Ok(())
+    }
+
+    /// Archives (hides from the main list) or unarchives a chat.
+    pub fn archive_chat(&self, account_number: String, archived: bool) -> Result<(), UndertoneError> {
+        let a = parse_account(&account_number)?;
+        let g = guard(&self.state);
+        g.as_ref().ok_or(UndertoneError::Locked)?.store.set_archived(a, archived)?;
+        Ok(())
+    }
+
+    /// Blocks or unblocks a contact. Blocked: their messages are dropped
+    /// before decrypting and no decoy traffic goes to them. They aren't told.
+    pub fn block_contact(&self, account_number: String, blocked: bool) -> Result<(), UndertoneError> {
+        let a = parse_account(&account_number)?;
+        {
+            let g = guard(&self.state);
+            g.as_ref().ok_or(UndertoneError::Locked)?.store.set_blocked(a, blocked)?;
+        }
+        self.refresh_cover_contacts();
+        Ok(())
+    }
+
+    /// Saved Messages: notes to yourself, kept only in the encrypted database.
+    pub fn notes(&self) -> Result<Vec<NoteItem>, UndertoneError> {
+        let g = guard(&self.state);
+        let u = g.as_ref().ok_or(UndertoneError::Locked)?;
+        Ok(u.store.notes()?.into_iter().map(|(id, body, at)| NoteItem { id, text: String::from_utf8_lossy(&body).into_owned(), at }).collect())
+    }
+
+    /// Adds a note (`text` is wiped after use).
+    pub fn add_note(&self, text: Vec<u8>) -> Result<(), UndertoneError> {
+        let text = Zeroizing::new(text);
+        if text.is_empty() || std::str::from_utf8(&text).is_err() || text.len() > 64 * 1024 {
+            return Err(UndertoneError::TooLong);
+        }
+        let g = guard(&self.state);
+        g.as_ref().ok_or(UndertoneError::Locked)?.store.add_note(&text, now())?;
+        Ok(())
+    }
+
+    /// Deletes a note.
+    pub fn delete_note(&self, id: i64) -> Result<(), UndertoneError> {
+        let g = guard(&self.state);
+        g.as_ref().ok_or(UndertoneError::Locked)?.store.delete_note(id)?;
+        Ok(())
+    }
+
+    /// Saves (or clears, with "") the unsent text of a chat.
+    pub fn set_draft(&self, account_number: String, text: String) -> Result<(), UndertoneError> {
+        let a = parse_account(&account_number)?;
+        let g = guard(&self.state);
+        g.as_ref().ok_or(UndertoneError::Locked)?.store.set_draft(a, &text)?;
+        Ok(())
+    }
+
+    /// The unsent text of a chat.
+    pub fn draft(&self, account_number: String) -> Result<Option<String>, UndertoneError> {
+        let a = parse_account(&account_number)?;
+        let g = guard(&self.state);
+        Ok(g.as_ref().ok_or(UndertoneError::Locked)?.store.draft(a)?)
     }
 
     /// Searches every chat's messages on this phone.
@@ -889,7 +968,12 @@ fn notify_tor(listener: &Mutex<Option<Arc<dyn EventListener>>>, ready: bool, pro
 /// Verified Sealed Sender recipients for every contact (cover traffic goes to them).
 fn recipients(store: &Store<'static, Keys>) -> Result<Vec<VerifiedRecipient>, UndertoneError> {
     let mut out = Vec::new();
+    let blocked: std::collections::HashSet<AccountNumber> =
+        store.contact_flags()?.into_iter().filter(|f| f.blocked).map(|f| f.account).collect();
     for c in store.contacts()? {
+        if blocked.contains(&c.identity.account) {
+            continue; // no decoy traffic to blocked contacts either
+        }
         if let Some(k) = store.contact_key(c.identity.account)?
             && let Ok(r) = VerifiedRecipient::new(&c.identity, &k)
         {
@@ -926,6 +1010,10 @@ fn ingest(state: &Mutex<Option<Unlocked>>, prefs: &Mutex<Prefs>, envelope: &[u8]
         return None;
     }
     let sender = opened.sender.clone();
+    // Blocked: dropped before decrypting, without a trace.
+    if u.store.is_blocked(sender.account).ok()? {
+        return None;
+    }
     let wire = opened.content.as_slice();
     let (contact, new_contact) = match u.store.contact(sender.account).ok()? {
         Some(c) if c.identity == sender => (c, false),

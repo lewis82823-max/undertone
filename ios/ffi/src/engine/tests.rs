@@ -383,3 +383,41 @@ fn replies_receipts_edits_deletes_reactions_names_unread_search_pins() {
     assert!(bob.engine.ingest_full_for_tests(&env).is_none(), "replayed envelope rejected by the session");
     assert_eq!(bob.engine.messages(a_num).unwrap().iter().filter(|x| x.text == "once").count(), 1);
 }
+
+#[test]
+fn block_archive_notes_drafts() {
+    let (alice, bob) = (phone(), phone());
+    let (a_num, b_num) = (alice.engine.account_number().unwrap(), bob.engine.account_number().unwrap());
+    alice.engine.add_contact(bob.engine.invite_code().unwrap(), "Bob".into()).unwrap();
+    bob.engine.add_contact(alice.engine.invite_code().unwrap(), "Alice".into()).unwrap();
+    let b = AccountNumber::parse(&b_num).unwrap();
+
+    // Blocked: Bob gets nothing from Alice, and the chat says so.
+    bob.engine.block_contact(a_num.clone(), true).unwrap();
+    let env = alice.engine.compose(b, b"are you there?").unwrap();
+    assert!(bob.engine.ingest_full_for_tests(&env).is_none());
+    assert!(bob.engine.messages(a_num.clone()).unwrap().is_empty());
+    assert!(bob.engine.contacts().unwrap()[0].blocked);
+    // Unblocked: new messages arrive again (the session continues).
+    bob.engine.block_contact(a_num.clone(), false).unwrap();
+    let env = alice.engine.compose(b, b"hello again").unwrap();
+    assert!(bob.engine.ingest_full_for_tests(&env).is_some());
+
+    // Archive.
+    bob.engine.archive_chat(a_num.clone(), true).unwrap();
+    assert!(bob.engine.contacts().unwrap()[0].archived);
+
+    // Saved Messages.
+    bob.engine.add_note(b"remember: passport".to_vec()).unwrap();
+    assert_eq!(bob.engine.notes().unwrap()[0].text, "remember: passport");
+    let id = bob.engine.notes().unwrap()[0].id;
+    bob.engine.delete_note(id).unwrap();
+    assert!(bob.engine.notes().unwrap().is_empty());
+    assert!(bob.engine.add_note(Vec::new()).is_err());
+
+    // Drafts.
+    bob.engine.set_draft(a_num.clone(), "half a thought".into()).unwrap();
+    assert_eq!(bob.engine.draft(a_num.clone()).unwrap().as_deref(), Some("half a thought"));
+    bob.engine.set_draft(a_num.clone(), String::new()).unwrap();
+    assert!(bob.engine.draft(a_num).unwrap().is_none());
+}

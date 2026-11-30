@@ -40,6 +40,7 @@ targets:
         UIApplicationExitsOnSuspend: false
         ITSAppUsesNonExemptEncryption: true
         NSFaceIDUsageDescription: Unlock Undertone with Face ID instead of typing your passphrase.
+        NSCameraUsageDescription: Scan someone's Undertone QR code to add them. The camera image never leaves your iPhone.
         UndertoneRelayOnion: $(UNDERTONE_RELAY_ONION)
         UndertoneRelayPort: $(UNDERTONE_RELAY_PORT)
     settings:

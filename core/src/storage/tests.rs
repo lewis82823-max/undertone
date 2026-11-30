@@ -552,7 +552,7 @@ fn a_version_1_database_is_upgraded_in_place() {
                  ALTER TABLE messages DROP COLUMN uid; ALTER TABLE messages DROP COLUMN reply_to;
                  ALTER TABLE messages DROP COLUMN status; ALTER TABLE messages DROP COLUMN edited;
                  ALTER TABLE messages DROP COLUMN my_reaction; ALTER TABLE messages DROP COLUMN their_reaction;
-                 ALTER TABLE messages DROP COLUMN read; DROP TABLE contact_extra;
+                 ALTER TABLE messages DROP COLUMN read; DROP TABLE contact_extra; DROP TABLE notes;
                  UPDATE meta SET v = 1 WHERE k = 'schema_version';",
             )
             .unwrap();
@@ -563,8 +563,9 @@ fn a_version_1_database_is_upgraded_in_place() {
     assert_eq!(&m[0].body[..], b"old message");
     assert!(m[0].uid.is_none() && m[0].read && m[0].status == 0);
     let v: i64 = s.conn.query_row("SELECT v FROM meta WHERE k = 'schema_version'", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, 2);
+    assert_eq!(v, 3, "upgraded through every version");
     s.set_pinned(c, true).unwrap(); // the new table exists
+    s.set_blocked(c, true).unwrap(); // and its version-3 columns
 }
 
 #[test]
@@ -644,4 +645,37 @@ fn ids_edits_deletes_receipts_reactions_unread_search_pins() {
     s.set_setting("display_name", b"Me").unwrap();
     assert_eq!(s.setting("display_name").unwrap().as_deref(), Some(&b"Me"[..]));
     assert!(s.setting("missing").unwrap().is_none());
+}
+
+#[test]
+fn archive_block_notes_and_drafts() {
+    let dir = tempfile::tempdir().unwrap();
+    let ks = SoftwareKeystore::new();
+    let mut s = create(dir.path(), &ks);
+    let a = someone();
+    assert!(!s.is_blocked(a).unwrap());
+    s.set_blocked(a, true).unwrap();
+    s.set_archived(a, true).unwrap();
+    s.set_pinned(a, true).unwrap();
+    let f = s.contact_flags().unwrap();
+    assert_eq!(f, vec![ContactFlags { account: a, pinned: true, profile_name: None, archived: true, blocked: true }]);
+    assert!(s.is_blocked(a).unwrap());
+    s.set_blocked(a, false).unwrap();
+    assert!(!s.is_blocked(a).unwrap());
+
+    let n1 = s.add_note(b"buy milk", 5).unwrap();
+    s.add_note(b"door code 4711", 6).unwrap();
+    assert_eq!(s.notes().unwrap().len(), 2);
+    assert!(s.delete_note(n1).unwrap());
+    let notes = s.notes().unwrap();
+    assert_eq!((&notes[0].1[..], notes[0].2), (&b"door code 4711"[..], 6));
+
+    s.set_draft(a, "half-written").unwrap();
+    assert_eq!(s.draft(a).unwrap().as_deref(), Some("half-written"));
+    s.set_draft(a, "").unwrap();
+    assert!(s.draft(a).unwrap().is_none());
+    s.set_draft(a, "again").unwrap();
+    s.delete_contact(a).unwrap();
+    assert!(s.draft(a).unwrap().is_none(), "deleting a contact deletes its draft");
+    assert!(s.contact_flags().unwrap().is_empty());
 }

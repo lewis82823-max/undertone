@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var showOwnerSetup = false
     @State private var lastError: String?
     @State private var nameDraft = ""
+    @State private var showQR = false
 
     var body: some View {
         NavigationStack {
@@ -24,6 +25,7 @@ struct SettingsView: View {
                         ExpiringPasteboard.copy(model.accountNumber)
                         copied = true
                     }
+                    Button { showQR = true } label: { Label("Show my QR code", systemImage: "qrcode") }
                 } header: { Text("Your account number") } footer: {
                     Text("Give this to people so they can add you. It isn't linked to a phone number, email or name.")
                 }
@@ -130,6 +132,7 @@ struct SettingsView: View {
                 Text("Your account, chats and keys are destroyed for good. Contacts will need your new number.")
             }
             .sheet(isPresented: $showOwnerSetup) { OwnerSetupView().environmentObject(model) }
+            .sheet(isPresented: $showQR) { MyQRView().environmentObject(model) }
             .onAppear { model.notice = nil; model.errorText = nil; lastError = model.lastError(); nameDraft = model.displayName }
             .animation(.easeInOut, value: nameDraft)
         }

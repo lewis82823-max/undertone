@@ -73,7 +73,7 @@ use crate::session::Session;
 use crate::Error;
 
 const KEYFILE: &str = "undertone.keys";
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 const HKDF_SALT: &[u8] = b"undertone/v1/storage/db-key";
 
 fn db_name(generation: u64) -> String {
@@ -138,6 +138,24 @@ pub struct StoredMessage {
     pub their_reaction: Option<String>,
     /// Incoming: we've seen it.
     pub read: bool,
+}
+
+/// A Saved Messages note: (id, body, unix seconds).
+pub type Note = (i64, Zeroizing<Vec<u8>>, u64);
+
+/// Per-chat flags and the contact's shared name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContactFlags {
+    /// Whose.
+    pub account: AccountNumber,
+    /// Pinned to the top.
+    pub pinned: bool,
+    /// The name they share.
+    pub profile_name: Option<String>,
+    /// Hidden in Archived.
+    pub archived: bool,
+    /// Blocked: messages dropped.
+    pub blocked: bool,
 }
 
 /// A message to store (see [`Store::insert_chat_message`]).
@@ -380,6 +398,17 @@ fn init_schema(conn: &Connection) -> Result<(), Error> {
              COMMIT;",
         ))?;
         version = 2;
+    }
+    if version == 2 {
+        st(conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE contact_extra ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE contact_extra ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0;
+             CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body BLOB NOT NULL, at INTEGER NOT NULL);
+             UPDATE meta SET v = 3 WHERE k = 'schema_version';
+             COMMIT;",
+        ))?;
+        version = 3;
     }
     debug_assert_eq!(version, SCHEMA_VERSION);
     Ok(())
@@ -851,6 +880,7 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
         st(tx.execute("DELETE FROM contact_keys WHERE account = ?1", [a]))?;
         st(tx.execute("DELETE FROM contacts WHERE account = ?1", [a]))?;
         st(tx.execute("DELETE FROM contact_extra WHERE account = ?1", [a]))?;
+        st(tx.execute("DELETE FROM meta WHERE k = ?1", [format!("setting.draft.{}", account.as_u64())]))?;
         st(tx.commit())
     }
 
@@ -1088,16 +1118,93 @@ impl<'k, K: HardwareKeystore + ?Sized> Store<'k, K> {
 
     /// Pinned flag and shared name for every contact that has either.
     pub fn contact_extras(&self) -> Result<Vec<(AccountNumber, bool, Option<String>)>, Error> {
-        let mut stmt = st(self.conn.prepare("SELECT account, pinned, profile_name FROM contact_extra"))?;
-        let rows = st(stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, r.get::<_, Option<String>>(2)?))))?;
+        Ok(self.contact_flags()?.into_iter().map(|f| (f.account, f.pinned, f.profile_name)).collect())
+    }
+
+    /// Every per-chat flag (pinned, archived, blocked) and shared name.
+    pub fn contact_flags(&self) -> Result<Vec<ContactFlags>, Error> {
+        let mut stmt = st(self.conn.prepare("SELECT account, pinned, profile_name, archived, blocked FROM contact_extra"))?;
+        let rows = st(stmt.query_map([], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, bool>(3)?, r.get::<_, bool>(4)?))
+        }))?;
         let mut out = Vec::new();
         for row in rows {
-            let (a, p, n) = st(row)?;
-            if let Some(a) = u64::try_from(a).ok().and_then(|a| AccountNumber::from_u64(a).ok()) {
-                out.push((a, p, n));
+            let (a, pinned, profile_name, archived, blocked) = st(row)?;
+            if let Some(account) = u64::try_from(a).ok().and_then(|a| AccountNumber::from_u64(a).ok()) {
+                out.push(ContactFlags { account, pinned, profile_name, archived, blocked });
             }
         }
         Ok(out)
+    }
+
+    /// Archives (hides from the main list) or unarchives a chat.
+    pub fn set_archived(&self, account: AccountNumber, archived: bool) -> Result<(), Error> {
+        self.set_flag(account, "archived", archived)
+    }
+
+    /// Blocks or unblocks a contact: their messages are dropped unread.
+    pub fn set_blocked(&self, account: AccountNumber, blocked: bool) -> Result<(), Error> {
+        self.set_flag(account, "blocked", blocked)
+    }
+
+    /// True if the contact is blocked.
+    pub fn is_blocked(&self, account: AccountNumber) -> Result<bool, Error> {
+        Ok(st(self
+            .conn
+            .query_row("SELECT blocked FROM contact_extra WHERE account = ?1", [i64_of(account.as_u64())?], |r| r.get::<_, bool>(0))
+            .optional())?
+        .unwrap_or(false))
+    }
+
+    fn set_flag(&self, account: AccountNumber, column: &str, on: bool) -> Result<(), Error> {
+        debug_assert!(matches!(column, "archived" | "blocked"));
+        st(self.conn.execute(
+            &format!("INSERT INTO contact_extra (account, {column}) VALUES (?1, ?2) ON CONFLICT (account) DO UPDATE SET {column} = excluded.{column}"),
+            params![i64_of(account.as_u64())?, on],
+        ))?;
+        Ok(())
+    }
+
+    /// Saves a note to yourself (Saved Messages). Notes never leave the phone.
+    pub fn add_note(&self, body: &[u8], at: u64) -> Result<i64, Error> {
+        st(self.conn.execute("INSERT INTO notes (body, at) VALUES (?1, ?2)", params![body, i64_of(at)?]))?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// All notes, oldest first: (id, body, at).
+    pub fn notes(&self) -> Result<Vec<Note>, Error> {
+        let mut stmt = st(self.conn.prepare("SELECT id, body, at FROM notes ORDER BY id"))?;
+        let rows = st(stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, Zeroizing::new(r.get::<_, Vec<u8>>(1)?), r.get::<_, i64>(2)?))))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, body, at) = st(row)?;
+            out.push((id, body, u64::try_from(at).map_err(|_| Error::Malformed)?));
+        }
+        Ok(out)
+    }
+
+    /// Deletes a note (zeroed in the file).
+    pub fn delete_note(&self, id: i64) -> Result<bool, Error> {
+        Ok(st(self.conn.execute("DELETE FROM notes WHERE id = ?1", [id]))? > 0)
+    }
+
+    /// Saves or clears an unsent draft for a chat (inside the encrypted database).
+    pub fn set_draft(&self, account: AccountNumber, text: &str) -> Result<(), Error> {
+        let key = format!("setting.draft.{}", account.as_u64());
+        if text.is_empty() {
+            st(self.conn.execute("DELETE FROM meta WHERE k = ?1", [key]))?;
+        } else {
+            st(self.conn.execute(
+                "INSERT INTO meta (k, v) VALUES (?1, ?2) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
+                params![key, text.as_bytes()],
+            ))?;
+        }
+        Ok(())
+    }
+
+    /// The unsent draft for a chat.
+    pub fn draft(&self, account: AccountNumber) -> Result<Option<String>, Error> {
+        Ok(self.setting(&format!("draft.{}", account.as_u64()))?.map(|b| String::from_utf8_lossy(&b).into_owned()))
     }
 
     /// A small setting kept inside the encrypted database (e.g. our display name).

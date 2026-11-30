@@ -13,7 +13,7 @@ struct ChatsView: View {
     @State private var pendingDelete: ContactInfo?
 
     private var shown: [ContactInfo] {
-        guard !search.isEmpty else { return model.contacts }
+        guard !search.isEmpty else { return model.contacts.filter { !$0.archived } }
         return model.contacts.filter {
             $0.name.localizedCaseInsensitiveContains(search) || ($0.sharedName ?? "").localizedCaseInsensitiveContains(search)
         }
@@ -130,6 +130,25 @@ struct ChatsView: View {
     }
 
     @ViewBuilder private var rows: some View {
+        if search.isEmpty {
+            NavigationLink { NotesView() } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(Theme.onAccent)
+                        .frame(width: 48, height: 48)
+                        .background(Theme.accent)
+                        .clipShape(Circle())
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Saved Messages").font(.headline).foregroundStyle(Theme.fg)
+                        Text("Notes to yourself, never sent").font(.subheadline).foregroundStyle(Theme.muted)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            .listRowBackground(Theme.bg)
+            .listRowSeparatorTint(Theme.line)
+        }
         ForEach(shown, id: \.accountNumber) { c in
             NavigationLink(value: c) { ChatRow(contact: c) }
                 .listRowBackground(Theme.bg)
@@ -147,7 +166,16 @@ struct ChatsView: View {
                 }
                 .swipeActions(edge: .trailing) {
                     Button(role: .destructive) { pendingDelete = c } label: { Label("Delete", systemImage: "trash") }
+                    Button { model.archive(c, true) } label: { Label("Archive", systemImage: "archivebox") }
+                        .tint(Theme.muted)
                 }
+        }
+        let archived = model.contacts.filter(\.archived).count
+        if search.isEmpty && archived > 0 {
+            NavigationLink { ArchivedView() } label: {
+                Label("Archived (\(archived))", systemImage: "archivebox").foregroundStyle(Theme.muted)
+            }
+            .listRowBackground(Theme.bg)
         }
     }
 }
@@ -259,6 +287,7 @@ struct AddContactView: View {
     @State private var invite = ""
     @State private var name = ""
     @State private var copied = false
+    @State private var scanning = false
 
     private var digits: String { number.filter(\.isNumber) }
     private var canAdd: Bool {
@@ -282,6 +311,7 @@ struct AddContactView: View {
                     Section {
                         TextField("16-digit account number", text: $number)
                             .keyboardType(.numberPad).font(.system(.body, design: .monospaced)).sensitiveInput()
+                        Button { scanning = true } label: { Label("Scan their QR code", systemImage: "qrcode.viewfinder") }
                         TextField("Their name (only on this phone)", text: $name).sensitiveInput()
                     } footer: {
                         Text("Their keys are fetched from your relay over Tor. The relay can't read your messages, but it could hand out the wrong keys, so compare safety numbers in person before trusting this chat.")
@@ -310,6 +340,7 @@ struct AddContactView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
+            .sheet(isPresented: $scanning) { QRScannerSheet { number = $0 } }
             .navigationTitle("New chat")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -373,6 +404,9 @@ struct ConversationView: View {
     @State private var replyingTo: MessageItem?
     @State private var editing: MessageItem?
     @State private var deleteTarget: MessageItem?
+    @State private var forwarding: MessageItem?
+    @State private var infoFor: MessageItem?
+    @State private var confirmBlock = false
     @Environment(\.dismiss) private var dismissChat
 
     static let reactions = ["❤️", "👍", "😂", "😮", "😢", "🙏"]
@@ -428,7 +462,15 @@ struct ConversationView: View {
             if let e = model.errorText, !e.isEmpty {
                 Text(e).font(.footnote).foregroundStyle(Theme.warn).padding(.horizontal).transition(.opacity)
             }
-            composer
+            if current.blocked {
+                Button { model.block(current, false) } label: {
+                    Label("You blocked \(current.name). Tap to unblock.", systemImage: "hand.raised.fill")
+                        .font(.subheadline).foregroundStyle(Theme.warn)
+                        .frame(maxWidth: .infinity).padding(16).background(Theme.panel)
+                }
+            } else {
+                composer
+            }
         }
         .background(Theme.bg)
         .navigationTitle(current.name)
@@ -463,6 +505,14 @@ struct ConversationView: View {
                         Label(current.pinned ? "Unpin" : "Pin", systemImage: current.pinned ? "pin.slash" : "pin")
                     }
                     Button { newName = current.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                    Button { model.archive(current, !current.archived) } label: {
+                        Label(current.archived ? "Unarchive" : "Archive", systemImage: current.archived ? "tray.and.arrow.up" : "archivebox")
+                    }
+                    if current.blocked {
+                        Button { model.block(current, false) } label: { Label("Unblock", systemImage: "hand.raised.slash") }
+                    } else {
+                        Button(role: .destructive) { confirmBlock = true } label: { Label("Block", systemImage: "hand.raised") }
+                    }
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Delete chat", systemImage: "trash") }
                 } label: { Image(systemName: "ellipsis.circle") }
                     .accessibilityLabel("More")
@@ -491,8 +541,25 @@ struct ConversationView: View {
                 Button("Delete for me", role: .destructive) { withAnimation { model.delete(m, in: current) }; deleteTarget = nil }
             }
         }
-        .onAppear { model.open(contact) }
-        .onDisappear { model.close() }
+        .sheet(item: Binding(get: { forwarding.map(IdentifiedMessage.init) }, set: { forwarding = $0?.message })) { f in
+            ForwardSheet(text: f.message.text, from: current.accountNumber).environmentObject(model)
+        }
+        .sheet(item: Binding(get: { infoFor.map(IdentifiedMessage.init) }, set: { infoFor = $0?.message })) { f in
+            MessageInfoSheet(message: f.message)
+        }
+        .confirmationDialog("Block \(current.name)?", isPresented: $confirmBlock, titleVisibility: .visible) {
+            Button("Block", role: .destructive) { model.block(current, true) }
+        } message: {
+            Text("Their messages will be dropped without being opened, and they aren't told. You can unblock them later.")
+        }
+        .onAppear {
+            model.open(contact)
+            if draft.isEmpty { draft = model.draft(for: contact) }
+        }
+        .onDisappear {
+            if editing == nil { model.saveDraft(draft, for: current) }
+            model.close()
+        }
     }
 
     private func date(_ m: MessageItem) -> Date { Date(timeIntervalSince1970: TimeInterval(m.at)) }
@@ -513,6 +580,8 @@ struct ConversationView: View {
             Button { withAnimation(.spring) { editing = nil; replyingTo = m } } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
         }
         Button { ExpiringPasteboard.copy(m.text); Haptics.success() } label: { Label("Copy", systemImage: "doc.on.doc") }
+        Button { forwarding = m } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+        Button { infoFor = m } label: { Label("Info", systemImage: "info.circle") }
         if m.outgoing && m.uid != nil {
             Button {
                 withAnimation(.spring) { replyingTo = nil; editing = m; draft = m.text }
@@ -760,4 +829,10 @@ extension TrafficMode {
         default: self = .normal
         }
     }
+}
+
+/// Wraps a message for `.sheet(item:)`.
+struct IdentifiedMessage: Identifiable {
+    let message: MessageItem
+    var id: Int64 { message.id }
 }

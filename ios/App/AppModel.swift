@@ -303,6 +303,47 @@ final class AppModel: ObservableObject {
         }
     }
 
+    @Published private(set) var notes: [NoteItem] = []
+
+    func archive(_ c: ContactInfo, _ archived: Bool) {
+        try? engine?.archiveChat(accountNumber: c.accountNumber, archived: archived)
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { reloadContacts() }
+        Haptics.soft()
+    }
+
+    func block(_ c: ContactInfo, _ blocked: Bool) {
+        try? engine?.blockContact(accountNumber: c.accountNumber, blocked: blocked)
+        reloadContacts()
+        Haptics.tap()
+    }
+
+    func reloadNotes() { notes = (try? engine?.notes()) ?? [] }
+
+    func addNote(_ text: String) -> Bool {
+        let bytes = SecureBytes(text)
+        defer { bytes.wipe() }
+        do {
+            try bytes.withData { try engine?.addNote(text: $0) }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { reloadNotes() }
+            Haptics.tap()
+            return true
+        } catch {
+            errorText = Self.describe(error)
+            return false
+        }
+    }
+
+    func deleteNote(_ n: NoteItem) {
+        try? engine?.deleteNote(id: n.id)
+        withAnimation { reloadNotes() }
+    }
+
+    func draft(for c: ContactInfo) -> String { ((try? engine?.draft(accountNumber: c.accountNumber)) ?? nil) ?? "" }
+
+    func saveDraft(_ text: String, for c: ContactInfo) {
+        try? engine?.setDraft(accountNumber: c.accountNumber, text: text)
+    }
+
     func pin(_ c: ContactInfo, _ pinned: Bool) {
         try? engine?.pinChat(accountNumber: c.accountNumber, pinned: pinned)
         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { reloadContacts() }
