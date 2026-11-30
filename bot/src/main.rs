@@ -47,8 +47,10 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() else { return ExitCode::from(6) };
-    // Fast profile: the bot's traffic stays on this machine, so it costs nothing.
-    match rt.block_on(run(Arc::new(net), id, TrafficProfile::FAST)) {
+    // Normal profile: on a small server, Fast (an ML-KEM encryption every
+    // second for cover) costs too much CPU and memory. Replies still go out
+    // within seconds: full mailboxes are drained in one fetch tick.
+    match rt.block_on(run(Arc::new(net), id, TrafficProfile::FOREGROUND)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::from(6),
     }
