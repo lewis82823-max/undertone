@@ -1,0 +1,19 @@
+# Reviewed advisories. Each entry says why it doesn't apply or is mitigated.
+# Re-review when any of these crates updates. Never add an entry without a reason.
+[advisories]
+ignore = [
+    # curve25519-dalek 4.1.3: the bug is only in the AVX-512 backend, which 4.x
+    # selects only when built with a nightly compiler (on x86_64). Every
+    # Undertone build (local, CI relay, CI iOS) uses stable Rust, and iOS is
+    # aarch64. Worst case per the advisory: a valid signature rejected. Upgrade
+    # when ed25519-dalek/x25519-dalek move to curve25519-dalek 5.1.
+    "RUSTSEC-2026-0620",
+  # libsqlite3-sys / SQLite: crafted -wal file can expose memory. Not fixable by
+  # upgrading (0.39's bundled SQLCipher is still affected, per the advisory).
+  # Mitigated: the store never uses WAL and deletes any -wal/-shm before opening
+  # (storage::tests::a_planted_wal_file_is_removed_before_sqlite_reads_it).
+  "RUSTSEC-2026-0459",
+  # proc-macro-error2 unmaintained: build-time proc-macro of libcrux's hax-lib;
+  # no code in the binary.
+  "RUSTSEC-2026-0173",
+]
