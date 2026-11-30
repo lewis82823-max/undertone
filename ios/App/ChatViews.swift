@@ -421,145 +421,227 @@ struct ConversationView: View {
     private var draftBytes: Int { draft.utf8.count }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 6) {
-                        Label("End-to-end encrypted, post-quantum. Sent over Tor inside constant decoy traffic.", systemImage: "lock.fill")
-                            .font(.caption).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
-                            .padding(10).background(Theme.panel).clipShape(RoundedRectangle(cornerRadius: 12))
-                            .padding(.bottom, 8)
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, m in
-                            if index == 0 || !Calendar.current.isDate(date(m), inSameDayAs: date(items[index - 1])) {
-                                Text(TimeLabel.day(m.at))
-                                    .font(.caption.weight(.semibold)).foregroundStyle(Theme.muted)
-                                    .padding(.horizontal, 10).padding(.vertical, 4)
-                                    .background(Theme.panel).clipShape(Capsule())
-                                    .padding(.vertical, 6)
-                            }
-                            Bubble(message: m, onTapReply: { target in
-                                if let t = items.first(where: { $0.uid == target }) {
-                                    withAnimation(.easeInOut) { proxy.scrollTo(t.id, anchor: .center) }
-                                }
-                            })
-                            .id(m.id)
-                            .onTapGesture(count: 2) { toggleHeart(m) }
-                            .contextMenu { menu(for: m) }
-                            .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
-                                                    removal: .scale(scale: 0.8).combined(with: .opacity)))
-                        }
-                    }
-                    .padding(16)
-                    .animation(.spring(response: 0.35, dampingFraction: 0.82), value: items.map(\.id))
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: items.count) { _, _ in
-                    if let last = items.last { withAnimation(.spring(response: 0.35)) { proxy.scrollTo(last.id, anchor: .bottom) } }
-                }
-                .onAppear { if let last = items.last { proxy.scrollTo(last.id, anchor: .bottom) } }
-            }
-            .privacySensitive()
-            if let e = model.errorText, !e.isEmpty {
-                Text(e).font(.footnote).foregroundStyle(Theme.warn).padding(.horizontal).transition(.opacity)
-            }
-            if current.blocked {
-                Button { model.block(current, false) } label: {
-                    Label("You blocked \(current.name). Tap to unblock.", systemImage: "hand.raised.fill")
-                        .font(.subheadline).foregroundStyle(Theme.warn)
-                        .frame(maxWidth: .infinity).padding(16).background(Theme.panel)
-                }
-            } else {
-                composer
-            }
+        let base = VStack(spacing: 0) {
+            messageList
+            bottomBar
         }
         .background(Theme.bg)
         .navigationTitle(current.name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
-                    Text(current.name).font(.headline).foregroundStyle(Theme.fg)
-                    if let shared = current.sharedName, shared != current.name {
-                        Text("“\(shared)”").font(.caption2).foregroundStyle(Theme.muted)
-                    } else if current.verified {
-                        Text("Verified").font(.caption2).foregroundStyle(Theme.ok)
-                    } else {
-                        Text("Not verified").font(.caption2).foregroundStyle(Theme.warn)
-                    }
+        .toolbar { toolbarContent }
+        return withMessageDialogs(withChatDialogs(base))
+            .onAppear {
+                model.open(contact)
+                if draft.isEmpty { draft = model.draft(for: contact) }
+            }
+            .onDisappear {
+                if editing == nil { model.saveDraft(draft, for: current) }
+                model.close()
+            }
+    }
+
+    private static let bubbleTransition: AnyTransition = .asymmetric(
+        insertion: .move(edge: .bottom).combined(with: .opacity),
+        removal: .scale(scale: 0.8).combined(with: .opacity)
+    )
+
+    private var encryptionBanner: some View {
+        Label("End-to-end encrypted, post-quantum. Sent over Tor inside constant decoy traffic.", systemImage: "lock.fill")
+            .font(.caption).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+            .padding(10).background(Theme.panel).clipShape(RoundedRectangle(cornerRadius: 12))
+            .padding(.bottom, 8)
+    }
+
+    private func startsNewDay(_ index: Int) -> Bool {
+        let list = items
+        guard index > 0 else { return true }
+        return !Calendar.current.isDate(date(list[index]), inSameDayAs: date(list[index - 1]))
+    }
+
+    private func scrollToReply(_ target: String, proxy: ScrollViewProxy) {
+        if let t = items.first(where: { $0.uid == target }) {
+            withAnimation(.easeInOut) { proxy.scrollTo(t.id, anchor: .center) }
+        }
+    }
+
+    @ViewBuilder private func row(_ index: Int, _ m: MessageItem, proxy: ScrollViewProxy) -> some View {
+        if startsNewDay(index) {
+            DaySeparator(at: m.at)
+        }
+        Bubble(message: m, onTapReply: { target in scrollToReply(target, proxy: proxy) })
+            .id(m.id)
+            .onTapGesture(count: 2) { toggleHeart(m) }
+            .contextMenu { menu(for: m) }
+            .transition(Self.bubbleTransition)
+    }
+
+    private func messageStack(proxy: ScrollViewProxy) -> some View {
+        let list = items
+        let ids = list.map(\.id)
+        return LazyVStack(spacing: 6) {
+            encryptionBanner
+            ForEach(Array(list.enumerated()), id: \.element.id) { pair in
+                row(pair.offset, pair.element, proxy: proxy)
+            }
+        }
+        .padding(16)
+        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: ids)
+    }
+
+    private func scrollToEnd(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard let last = items.last else { return }
+        if animated {
+            withAnimation(.spring(response: 0.35)) { proxy.scrollTo(last.id, anchor: .bottom) }
+        } else {
+            proxy.scrollTo(last.id, anchor: .bottom)
+        }
+    }
+
+    private var messageList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                messageStack(proxy: proxy)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: items.count) { _, _ in scrollToEnd(proxy, animated: true) }
+            .onAppear { scrollToEnd(proxy, animated: false) }
+        }
+        .privacySensitive()
+    }
+
+    @ViewBuilder private var bottomBar: some View {
+        if let e = model.errorText, !e.isEmpty {
+            Text(e).font(.footnote).foregroundStyle(Theme.warn).padding(.horizontal).transition(.opacity)
+        }
+        if current.blocked {
+            blockedBanner
+        } else {
+            composer
+        }
+    }
+
+    private var blockedBanner: some View {
+        Button { model.block(current, false) } label: {
+            Label("You blocked \(current.name). Tap to unblock.", systemImage: "hand.raised.fill")
+                .font(.subheadline).foregroundStyle(Theme.warn)
+                .frame(maxWidth: .infinity).padding(16).background(Theme.panel)
+        }
+    }
+
+    private var titleView: some View {
+        VStack(spacing: 0) {
+            Text(current.name).font(.headline).foregroundStyle(Theme.fg)
+            if let shared = current.sharedName, shared != current.name {
+                Text("“\(shared)”").font(.caption2).foregroundStyle(Theme.muted)
+            } else if current.verified {
+                Text("Verified").font(.caption2).foregroundStyle(Theme.ok)
+            } else {
+                Text("Not verified").font(.caption2).foregroundStyle(Theme.warn)
+            }
+        }
+    }
+
+    private var disappearMenu: some View {
+        Menu {
+            ForEach(DisappearOption.allCases, id: \.self) { o in
+                Button(DisappearOption.label(o.seconds)) { model.setDisappearing(current, seconds: o.seconds) }
+            }
+        } label: { Image(systemName: current.disappearAfterSecs == nil ? "timer" : "timer.circle.fill") }
+            .accessibilityLabel("Disappearing messages: \(DisappearOption.label(current.disappearAfterSecs))")
+    }
+
+    private var safetyButton: some View {
+        Button { showSafety = true } label: {
+            Image(systemName: current.verified ? "checkmark.shield.fill" : "shield")
+                .foregroundStyle(current.verified ? Theme.ok : Theme.fg)
+        }
+        .accessibilityLabel("Compare safety number")
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Button { model.pin(current, !current.pinned) } label: {
+                Label(current.pinned ? "Unpin" : "Pin", systemImage: current.pinned ? "pin.slash" : "pin")
+            }
+            Button { newName = current.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+            Button { model.archive(current, !current.archived) } label: {
+                Label(current.archived ? "Unarchive" : "Archive", systemImage: current.archived ? "tray.and.arrow.up" : "archivebox")
+            }
+            if current.blocked {
+                Button { model.block(current, false) } label: { Label("Unblock", systemImage: "hand.raised.slash") }
+            } else {
+                Button(role: .destructive) { confirmBlock = true } label: { Label("Block", systemImage: "hand.raised") }
+            }
+            Button(role: .destructive) { confirmDelete = true } label: { Label("Delete chat", systemImage: "trash") }
+        } label: { Image(systemName: "ellipsis.circle") }
+            .accessibilityLabel("More")
+    }
+
+    @ToolbarContentBuilder private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .principal) { titleView }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            disappearMenu
+            safetyButton
+            moreMenu
+        }
+    }
+
+    private var deleteTargetShown: Binding<Bool> {
+        Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })
+    }
+    private var forwardItem: Binding<IdentifiedMessage?> {
+        Binding(get: { forwarding.map(IdentifiedMessage.init) }, set: { forwarding = $0?.message })
+    }
+    private var infoItem: Binding<IdentifiedMessage?> {
+        Binding(get: { infoFor.map(IdentifiedMessage.init) }, set: { infoFor = $0?.message })
+    }
+
+    /// Chat-level sheets and dialogs (safety number, rename, delete, block).
+    private func withChatDialogs<V: View>(_ v: V) -> some View {
+        v
+            .sheet(isPresented: $showSafety) { SafetyNumberView(contact: current).environmentObject(model) }
+            .alert("Rename", isPresented: $renaming) {
+                TextField("Name (only on this phone)", text: $newName).sensitiveInput()
+                Button("Save") { model.rename(current, to: newName); newName = "" }
+                Button("Cancel", role: .cancel) { newName = "" }
+            }
+            .confirmationDialog("Delete this chat?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete chat and messages", role: .destructive) {
+                    let c = current
+                    dismissChat()
+                    model.deleteChat(c)
                 }
+            } message: {
+                Text("Deletes every message and the encryption session with \(current.name). To talk again, add them again.")
             }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    ForEach(DisappearOption.allCases, id: \.self) { o in
-                        Button(DisappearOption.label(o.seconds)) { model.setDisappearing(current, seconds: o.seconds) }
-                    }
-                } label: { Image(systemName: current.disappearAfterSecs == nil ? "timer" : "timer.circle.fill") }
-                    .accessibilityLabel("Disappearing messages: \(DisappearOption.label(current.disappearAfterSecs))")
-                Button { showSafety = true } label: {
-                    Image(systemName: current.verified ? "checkmark.shield.fill" : "shield")
-                        .foregroundStyle(current.verified ? Theme.ok : Theme.fg)
-                }
-                .accessibilityLabel("Compare safety number")
-                Menu {
-                    Button { model.pin(current, !current.pinned) } label: {
-                        Label(current.pinned ? "Unpin" : "Pin", systemImage: current.pinned ? "pin.slash" : "pin")
-                    }
-                    Button { newName = current.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
-                    Button { model.archive(current, !current.archived) } label: {
-                        Label(current.archived ? "Unarchive" : "Archive", systemImage: current.archived ? "tray.and.arrow.up" : "archivebox")
-                    }
-                    if current.blocked {
-                        Button { model.block(current, false) } label: { Label("Unblock", systemImage: "hand.raised.slash") }
-                    } else {
-                        Button(role: .destructive) { confirmBlock = true } label: { Label("Block", systemImage: "hand.raised") }
-                    }
-                    Button(role: .destructive) { confirmDelete = true } label: { Label("Delete chat", systemImage: "trash") }
-                } label: { Image(systemName: "ellipsis.circle") }
-                    .accessibilityLabel("More")
+            .confirmationDialog("Block \(current.name)?", isPresented: $confirmBlock, titleVisibility: .visible) {
+                Button("Block", role: .destructive) { model.block(current, true) }
+            } message: {
+                Text("Their messages will be dropped without being opened, and they aren't told. You can unblock them later.")
             }
+    }
+
+    @ViewBuilder private var deleteMessageButtons: some View {
+        if let m = deleteTarget, m.outgoing, m.uid != nil {
+            Button("Delete for everyone", role: .destructive) { model.deleteForEveryone(m, in: current); deleteTarget = nil }
         }
-        .sheet(isPresented: $showSafety) { SafetyNumberView(contact: current).environmentObject(model) }
-        .alert("Rename", isPresented: $renaming) {
-            TextField("Name (only on this phone)", text: $newName).sensitiveInput()
-            Button("Save") { model.rename(current, to: newName); newName = "" }
-            Button("Cancel", role: .cancel) { newName = "" }
+        if let m = deleteTarget {
+            Button("Delete for me", role: .destructive) { withAnimation { model.delete(m, in: current) }; deleteTarget = nil }
         }
-        .confirmationDialog("Delete this chat?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete chat and messages", role: .destructive) {
-                let c = current
-                dismissChat()
-                model.deleteChat(c)
+    }
+
+    /// Per-message sheets and dialogs (delete, forward, info).
+    private func withMessageDialogs<V: View>(_ v: V) -> some View {
+        v
+            .confirmationDialog("Delete message?", isPresented: deleteTargetShown, titleVisibility: .visible) {
+                deleteMessageButtons
             }
-        } message: {
-            Text("Deletes every message and the encryption session with \(current.name). To talk again, add them again.")
-        }
-        .confirmationDialog("Delete message?", isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }), titleVisibility: .visible) {
-            if let m = deleteTarget, m.outgoing, m.uid != nil {
-                Button("Delete for everyone", role: .destructive) { model.deleteForEveryone(m, in: current); deleteTarget = nil }
+            .sheet(item: forwardItem) { f in
+                ForwardSheet(text: f.message.text, from: current.accountNumber).environmentObject(model)
             }
-            if let m = deleteTarget {
-                Button("Delete for me", role: .destructive) { withAnimation { model.delete(m, in: current) }; deleteTarget = nil }
+            .sheet(item: infoItem) { f in
+                MessageInfoSheet(message: f.message)
             }
-        }
-        .sheet(item: Binding(get: { forwarding.map(IdentifiedMessage.init) }, set: { forwarding = $0?.message })) { f in
-            ForwardSheet(text: f.message.text, from: current.accountNumber).environmentObject(model)
-        }
-        .sheet(item: Binding(get: { infoFor.map(IdentifiedMessage.init) }, set: { infoFor = $0?.message })) { f in
-            MessageInfoSheet(message: f.message)
-        }
-        .confirmationDialog("Block \(current.name)?", isPresented: $confirmBlock, titleVisibility: .visible) {
-            Button("Block", role: .destructive) { model.block(current, true) }
-        } message: {
-            Text("Their messages will be dropped without being opened, and they aren't told. You can unblock them later.")
-        }
-        .onAppear {
-            model.open(contact)
-            if draft.isEmpty { draft = model.draft(for: contact) }
-        }
-        .onDisappear {
-            if editing == nil { model.saveDraft(draft, for: current) }
-            model.close()
-        }
     }
 
     private func date(_ m: MessageItem) -> Date { Date(timeIntervalSince1970: TimeInterval(m.at)) }
@@ -835,4 +917,17 @@ extension TrafficMode {
 struct IdentifiedMessage: Identifiable {
     let message: MessageItem
     var id: Int64 { message.id }
+}
+
+/// "Today", "Yesterday" or a date, between messages from different days.
+struct DaySeparator: View {
+    let at: UInt64
+
+    var body: some View {
+        Text(TimeLabel.day(at))
+            .font(.caption.weight(.semibold)).foregroundStyle(Theme.muted)
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(Theme.panel).clipShape(Capsule())
+            .padding(.vertical, 6)
+    }
 }
