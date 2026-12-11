@@ -32,6 +32,8 @@ Also in this repo: **The Dark Side**, a free OSINT workstation, at https://lewis
 
 To add or change directory tools, use the Owner Console or edit `darkside/data.js`.
 
+Also in this repo: **Rankboard**, a chess player profile page you can customise, at https://lewis82823-max.github.io/undertone/rankboard/ (source in `rankboard/`). Open **Customise** to change the username, title, flag, picture, bio, followers and badges. You can also set the Bullet, Blitz, Rapid, Daily, Puzzles and Puzzle Rush ratings with their peaks and win/loss/draw records, edit the recent games and achievements, and pick light or dark mode and an accent colour. The rating graph redraws from the numbers you enter. Everything is saved in your browser, and you can export a profile as JSON and import it again.
+
 ## What you can customise
 
 - **Themes**: 8 presets, or "Follow system" for automatic light and dark. You can also edit every colour yourself.
