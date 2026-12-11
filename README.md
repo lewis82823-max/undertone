@@ -34,6 +34,8 @@ To add or change directory tools, use the Owner Console or edit `darkside/data.j
 
 Also in this repo: **Rankboard**, a chess player profile page you can customise, at https://lewis82823-max.github.io/undertone/rankboard/ (source in `rankboard/`). Open **Customise** to change the username, title, flag, picture, bio, followers and badges. You can also set the Bullet, Blitz, Rapid, Daily, Puzzles and Puzzle Rush ratings with their peaks and win/loss/draw records, edit the recent games and achievements, and pick light or dark mode and an accent colour. The rating graph redraws from the numbers you enter. Everything is saved in your browser, and you can export a profile as JSON and import it again.
 
+Also in this repo: **Kali Toolkit**, a searchable reference to the best tools in Kali Linux and how to use them, at https://lewis82823-max.github.io/undertone/kali/ (source in `kali/`). It lists 51 tools across 12 categories (information gathering, web, passwords, wireless, exploitation, forensics and more), each with what it is for, tags and example commands you can copy. It has live search (press `/`), category filters, a suggested workflow, light and dark modes, and a prominent reminder to only test systems you own or are authorised to test. It runs entirely in your browser.
+
 ## What you can customise
 
 - **Themes**: 8 presets, or "Follow system" for automatic light and dark. You can also edit every colour yourself.
