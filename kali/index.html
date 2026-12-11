@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kali Toolkit: the best Kali Linux apps and how to use them</title>
+<meta name="description" content="A searchable reference to the best tools in Kali Linux, what each one is for, and example commands — for authorised testing and learning.">
+<meta name="theme-color" content="#0b0e14">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0e14'/%3E%3Cpath d='M7 23c6-1 8-9 8-15 0 7 3 13 10 15' fill='none' stroke='%2300d4aa' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='23' cy='10' r='1.6' fill='%2300d4aa'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-row">
+    <a class="brand" href="./">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 23c6-1 8-9 8-15 0 7 3 13 10 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="23" cy="10" r="1.6" fill="currentColor"/></svg>
+      Kali Toolkit
+    </a>
+    <span class="tagline">The best Kali Linux apps &amp; how to use them</span>
+    <button class="iconbtn" id="themeBtn" type="button" aria-label="Toggle theme" title="Toggle light/dark">◑</button>
+  </div>
+</header>
+
+<div class="notice wrap-notice" role="note">
+  <strong>⚠ For authorised testing and learning only.</strong>
+  Only run these tools against systems you own or have explicit written permission to test. Unauthorised access, scanning or
+  disruption of other people's systems is illegal in most countries. Practise on your own machines, a home lab, or deliberately
+  vulnerable targets made for this (e.g. a local Metasploitable or DVWA VM, or <a href="https://tryhackme.com" rel="noopener" target="_blank">TryHackMe</a> / <a href="https://www.hackthebox.com" rel="noopener" target="_blank">Hack The Box</a>).
+</div>
+
+<main class="wrap">
+  <div class="searchbar">
+    <input type="search" id="q" placeholder="Search tools, tasks or commands…  (press /)" autocomplete="off" aria-label="Search tools">
+    <span class="count" id="count"></span>
+  </div>
+
+  <nav class="cats" id="cats" aria-label="Categories"></nav>
+
+  <section id="results"></section>
+  <p class="foot">A reference to tools that ship with or are easily installed on Kali Linux. Commands are examples of standard documented usage — always read each tool's own <code>--help</code> and <code>man</code> page. Kali Linux and its logo are trademarks of OffSec; this page is an independent study aid and is not affiliated with OffSec.</p>
+</main>
+
+<button class="totop" id="totop" aria-label="Back to top" hidden>↑</button>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
