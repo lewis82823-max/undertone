@@ -1,0 +1,7 @@
+{
+  "appId": "com.gambit.chess",
+  "appName": "Gambit",
+  "webDir": ".",
+  "server": { "iosScheme": "gambit" },
+  "ios": { "contentInset": "always", "backgroundColor": "#0f0e0d" }
+}
