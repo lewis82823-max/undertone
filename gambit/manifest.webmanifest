@@ -1,13 +1,13 @@
 {
-  "name": "Kingside — Chess Coach",
-  "short_name": "Kingside",
-  "description": "Play chess bots at every Elo, solve puzzles, study openings and endgames, and replay the greatest games ever played.",
+  "name": "Gambit — Chess Coach",
+  "short_name": "Gambit",
+  "description": "Play chess bots at every rating, solve puzzles, study openings and endgames, and replay the greatest games ever played.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0d0f14",
-  "theme_color": "#111318",
+  "background_color": "#0f0e0d",
+  "theme_color": "#0f0e0d",
   "categories": ["games", "education"],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },

@@ -1,17 +1,17 @@
-# Turning Kingside into a real iOS `.ipa`
+# Turning Gambit into a real iOS `.ipa`
 
-Kingside already works as an installable iOS web app (open it in Safari → **Share** → **Add to Home Screen**). That covers most needs and requires no Mac, no Xcode and no Apple account.
+Gambit already works as an installable iOS web app (open it in Safari → **Share** → **Add to Home Screen**). That covers most needs and requires no Mac, no Xcode and no Apple account.
 
 If you want a genuine App Store / TestFlight build (a signed `.ipa`), you have to wrap this same code with **Capacitor** and build it in **Xcode on a Mac**. There is no way to produce a *signed* `.ipa` on Linux or in the cloud — Apple only allows code-signing on macOS with your own Apple Developer account ($99/year). This repo is already set up for that step.
 
 ## What's already here
-- `capacitor.config.json` — Capacitor project config (app id `com.kingside.chess`, web dir `.`).
+- `capacitor.config.json` — Capacitor project config (app id `com.gambit.chess`, web dir `.`).
 - All the web assets (`index.html`, `app.js`, etc.) that become the app's UI.
 
 ## Steps (on a Mac with Xcode installed)
 
 ```bash
-# 1. From the kingside/ folder, set up a Node project and Capacitor
+# 1. From the gambit/ folder, set up a Node project and Capacitor
 npm init -y
 npm install @capacitor/core @capacitor/cli @capacitor/ios
 
