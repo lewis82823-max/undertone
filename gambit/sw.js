@@ -1,7 +1,7 @@
 /* Kingside service worker: cache-first for the app shell so it works offline. */
 const CACHE = 'gambit-v1';
 const ASSETS = [
-  './', 'index.html', 'style.css', 'app.js', 'icons.js', 'chess.js', 'ai.js', 'content.js',
+  './', 'index.html', 'style.css', 'app.js', 'icons.js', 'chess.js', 'ai.js', 'content.js', 'puzzlepack.js', 'engine.js', 'engine/stockfish.js', 'engine/stockfish.wasm',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
 ];
 self.addEventListener('install', e => {

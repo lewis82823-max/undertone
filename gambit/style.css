@@ -274,3 +274,35 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .toast{position:fixed;left:50%;bottom:calc(92px + var(--safe-b));transform:translateX(-50%) translateY(14px);background:var(--text);color:var(--bg);padding:11px 17px;border-radius:12px;font-weight:700;opacity:0;transition:.2s;pointer-events:none;z-index:80;max-width:90vw;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .toast.show{opacity:1;transform:translateX(-50%)}
 .result-badge{display:inline-flex;gap:8px;align-items:center;background:var(--surface2);border:1px solid var(--line);border-radius:12px;padding:11px 15px;font-weight:700}
+
+/* clocks */
+.clock{font-family:Inter;font-weight:800;font-size:19px;font-variant-numeric:tabular-nums;background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:7px 12px;color:var(--muted);min-width:70px;text-align:center;flex:none}
+.clock.run{color:var(--text);border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.dots3{display:inline-flex;gap:3px;vertical-align:middle;margin-left:2px}
+.dots3 i{width:4px;height:4px;border-radius:50%;background:var(--accent-t);animation:bl 1s infinite}
+.dots3 i:nth-child(2){animation-delay:.2s}.dots3 i:nth-child(3){animation-delay:.4s}
+@keyframes bl{0%,100%{opacity:.25}50%{opacity:1}}
+
+/* opening tag */
+.opening-tag{margin:10px 0 0;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:9px 13px;font-size:13px;color:var(--muted);display:flex;align-items:center;gap:7px}
+.opening-tag .ic{width:14px;height:14px;color:var(--accent-t)}
+.opening-tag b{color:var(--text)}
+
+/* explorer book moves */
+.bookmv .top h3{font-family:Inter;font-weight:800}
+
+/* game review summary */
+.revbar{height:8px;background:var(--surface2);border:1px solid var(--line);border-radius:999px;overflow:hidden;margin-top:14px}
+.revbar-fill{height:100%;background:linear-gradient(90deg,var(--accent-t),var(--accent));transition:width .2s}
+.revsum{display:flex;align-items:center;gap:16px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:12px}
+.revacc{text-align:center;flex:none}
+.revacc .v{font-family:'Fraunces',serif;font-size:34px;font-weight:700;line-height:1;color:var(--text)}
+.revacc .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-top:4px}
+.revcounts{display:flex;flex-wrap:wrap;gap:6px}
+.rc{font-size:11px;font-weight:800;font-family:Inter;padding:4px 8px;border-radius:7px;background:var(--surface2);color:var(--muted);border:1px solid var(--line)}
+.rc-best{background:rgba(121,176,111,.16);color:#8fce84;border-color:transparent}
+.rc-good{background:rgba(121,176,111,.1);color:#8fce84;border-color:transparent}
+.rc-grea,.rc-great{background:rgba(93,155,209,.14);color:#78b4e0;border-color:transparent}
+.rc-inac{background:rgba(216,164,65,.16);color:var(--gold);border-color:transparent}
+.rc-mist{background:rgba(224,120,80,.16);color:#e8926a;border-color:transparent}
+.rc-blun{background:rgba(224,80,58,.18);color:#f0735c;border-color:transparent}
