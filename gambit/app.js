@@ -15,7 +15,7 @@ const DEFAULT = {
   flags: { sawSlides: false, didTutorial: false },
   rating: 800, puzzleRating: 800, pro: false, timeControl: 'none',
   stats: { gamesPlayed: 0, wins: 0, losses: 0, draws: 0, puzzlesSolved: 0, puzzleStreak: 0, bestPuzzle: 0, lessonsDone: [] },
-  settings: { board: 'walnut', sound: true, coords: true, remember: true, stripeKey: '', stripeButtonId: '', stripeLink: '', priceLabel: '£6.99 / month', unlockCode: '', supabaseUrl: '', supabaseKey: '' },
+  settings: { board: 'green', sound: true, coords: true, remember: true, stripeKey: '', stripeButtonId: '', stripeLink: '', priceLabel: '£6.99 / month', unlockCode: '', supabaseUrl: '', supabaseKey: '' },
 };
 let S = load();
 const session = { loggedIn: false };
@@ -72,23 +72,27 @@ const moveToUci = m => C.SQ_NAMES[m.from] + C.SQ_NAMES[m.to] + (m.promo ? m.prom
 function Board(container, getState, opts = {}) {
   let sel = -1, legal = [];
   const st = () => getState();
+  container.className = 'board'; container.innerHTML = '';
+  const cells = [];
+  for (let i = 0; i < 64; i++) { const d = document.createElement('div'); cells.push(d); container.appendChild(d); }
   function render() {
-    const s = st(), flip = opts.flip, check = C.inCheck(s, s.turn) ? C.kingSquare(s, s.turn) : -1;
-    let html = '';
+    const s = st(), flip = opts.flip, coords = S.settings.coords, check = C.inCheck(s, s.turn) ? C.kingSquare(s, s.turn) : -1;
+    const lm = opts.lastMove;
+    let v = 0;
     for (let rr = 0; rr < 8; rr++) for (let ff = 0; ff < 8; ff++) {
       const r = flip ? rr : 7 - rr, f = flip ? 7 - ff : ff, idx = r * 8 + f, dark = (r + f) % 2 === 0, p = s.board[idx];
-      const cls = ['sqr', dark ? 'd' : 'l'];
-      if (idx === sel) cls.push('sel');
-      if (opts.lastMove && (opts.lastMove.from === idx || opts.lastMove.to === idx)) cls.push('last');
-      if (idx === check) cls.push('chk');
-      const mv = legal.find(m => m.to === idx);
-      html += `<div class="${cls.join(' ')}" data-sq="${idx}">`;
-      if (S.settings.coords) { if (ff === 0) html += `<span class="co r">${r + 1}</span>`; if (rr === 7) html += `<span class="co f">${'abcdefgh'[f]}</span>`; }
-      if (mv) html += `<span class="dot ${p ? 'cap' : ''}"></span>`;
-      if (p) html += `<span class="pc ${C.isWhite(p) ? 'w' : 'b'}">${GLYPH[p.toUpperCase()]}</span>`;
-      html += '</div>';
+      const cell = cells[v++];
+      let cls = dark ? 'sqr d' : 'sqr l';
+      if (idx === sel) cls += ' sel';
+      if (lm && (lm.from === idx || lm.to === idx)) cls += ' last';
+      if (idx === check) cls += ' chk';
+      if (legal.length) { const mv = legal.find(m => m.to === idx); if (mv) cls += p ? ' tgtcap' : ' tgt'; }
+      if (cell._cls !== cls) { cell.className = cls; cell._cls = cls; }
+      const co = coords ? (ff === 0 ? `<span class="co r">${r + 1}</span>` : '') + (rr === 7 ? `<span class="co f">${'abcdefgh'[f]}</span>` : '') : '';
+      const pc = p ? `<span class="pc ${C.isWhite(p) ? 'w' : 'b'}">${GLYPH[p.toUpperCase()]}</span>` : '';
+      const sig = idx + '|' + co + pc;
+      if (cell._sig !== sig) { cell.innerHTML = co + pc; cell.dataset.sq = idx; cell._sig = sig; }
     }
-    container.className = 'board'; container.innerHTML = html;
   }
   function clickSq(idx) {
     if (!opts.interactive) return;
@@ -244,16 +248,17 @@ const VIEWS = {};
 VIEWS.home = () => {
   app.innerHTML = appbar(`
     <div class="hero"><div class="board-ghost"></div>
-      <h1 class="serif">Welcome back,<br>${esc(S.account.name || 'player')}</h1>
-      <p>Play a bot, train your tactics, or study a masterpiece.</p>
-      <div class="cta"><button class="btn accent" id="quickPlay">${IC('bolt')} Quick play</button><button class="btn ghost" id="pickBot">Choose opponent</button></div>
+      <h1 class="serif">Ready to<br>play?</h1>
+      <p>Your move, ${esc(S.account.name || 'player')}. Take on a bot, train tactics, or study a classic.</p>
+      <div class="cta"><button class="btn accent xl block" id="quickPlay">${IC('bolt')} Quick play</button></div>
+      <div class="cta" style="margin-top:10px"><button class="btn ghost block" id="pickBot">${IC('swords')} Choose opponent</button></div>
     </div>
     <div class="sect"><h2>Jump in</h2></div>
     <div class="quick">
-      <button class="qcard" data-go="learn"><span class="ib">${IC('book')}</span><h3>Learn</h3><p>Openings, tactics & endgames</p></button>
-      <button class="qcard" data-go="puzzles"><span class="ib">${IC('puzzle')}</span><h3>Puzzles</h3><p>Rated tactics ladder</p></button>
-      <button class="qcard" data-go="games"><span class="ib">${IC('trophy')}</span><h3>Masterclass</h3><p>Replay the legends</p></button>
-      <button class="qcard" id="customBot"><span class="ib">${IC('sliders')}</span><h3>Custom Elo</h3><p>Any strength 100–2850</p></button>
+      <button class="qcard c-cyan" data-go="puzzles"><span class="ib">${IC('puzzle')}</span><h3>Puzzles</h3><p>Rated tactics ladder</p></button>
+      <button class="qcard c-orange" data-go="learn"><span class="ib">${IC('book')}</span><h3>Learn</h3><p>Openings, tactics & endgames</p></button>
+      <button class="qcard c-purple" data-go="games"><span class="ib">${IC('trophy')}</span><h3>Masters</h3><p>Replay the legends</p></button>
+      <button class="qcard c-lime" id="customBot"><span class="ib">${IC('sliders')}</span><h3>Custom Elo</h3><p>Any strength 100–2850</p></button>
     </div>
     <div class="sect"><h2>Opponents</h2><button class="link" id="allBots">All bots ${IC('arrowRight')}</button></div>
     <div class="list" id="botList"></div>
@@ -615,7 +620,7 @@ function askCode() { openSheet(`<div class="grab"></div><h2 class="serif">Unlock
 function showSettings() {
   const sw = (id, on) => `<span class="sw ${on ? 'on' : ''}" id="${id}"></span>`;
   openSheet(`<div class="grab"></div><h2 class="serif">Settings</h2>
-    <div class="field"><label>Board theme</label><div class="choices" id="boardTheme">${[['walnut', 'Walnut'], ['green', 'Green'], ['blue', 'Blue'], ['slate', 'Slate'], ['classic', 'Classic']].map(([v, l]) => `<button class="chipbtn ${S.settings.board === v ? 'on' : ''}" data-b="${v}">${l}</button>`).join('')}</div></div>
+    <div class="field"><label>Board theme</label><div class="choices" id="boardTheme">${[['green', 'Green'], ['walnut', 'Walnut'], ['blue', 'Blue'], ['slate', 'Slate'], ['neon', 'Neon'], ['classic', 'Classic']].map(([v, l]) => `<button class="chipbtn ${S.settings.board === v ? 'on' : ''}" data-b="${v}">${l}</button>`).join('')}</div></div>
     <div class="switch"><span>Sound effects</span>${sw('soundTog', S.settings.sound)}</div>
     <div class="switch"><span>Show coordinates</span>${sw('coordTog', S.settings.coords)}</div>
     <div class="switch"><span>Stay logged in on this device</span>${sw('remTog', S.settings.remember)}</div>
@@ -639,10 +644,12 @@ function showSettings() {
 }
 function showAbout() { openSheet(`<div class="grab"></div><h2 class="serif">About Gambit</h2><p style="line-height:1.7">Gambit is a chess coaching app: play the <b>Stockfish</b> engine at any strength, review your games, solve rated puzzles, study openings and endgames, and replay the greatest games in history.</p><p style="line-height:1.7;color:var(--muted)">The board, rules and engine run on your device and work offline. Stockfish is free software under the GPLv3 (see engine/LICENSE-stockfish.txt). Famous games are historical fact, annotated for study. Gambit is independent and not affiliated with any player, coach or other chess product.</p>`); }
 function showInstall() { openSheet(`<div class="grab"></div><h2 class="serif">Install Gambit</h2><p style="line-height:1.7"><b>iPhone / iPad:</b> open in <b>Safari</b> → <b>Share</b> → <b>Add to Home Screen</b>.</p><p style="line-height:1.7"><b>Android / Chrome:</b> menu → <b>Install app</b>.</p><div class="note">Want a real App Store build (<code>.ipa</code>)? Wrap this with Capacitor in Xcode on a Mac — see <code>BUILD-IPA.md</code>.</div>`); }
-function applyBoardTheme() { document.documentElement.dataset.board = S.settings.board === 'walnut' ? '' : S.settings.board; }
+function applyBoardTheme() { const b = S.settings.board; if (b === 'green' || !b) document.documentElement.removeAttribute('data-board'); else document.documentElement.dataset.board = b; }
 
 /* ---------- boot ---------- */
 function boot() {
+  // one-time: move existing installs to the new vivid green board
+  if (!S.flags.v3theme) { if (S.settings.board === 'walnut') S.settings.board = 'green'; S.flags.v3theme = true; save(); }
   applyBoardTheme();
   if (!S.account.created) return showAuth('signup');
   if (!session.loggedIn) { if (S.settings.remember) session.loggedIn = true; else return showAuth('login'); }
