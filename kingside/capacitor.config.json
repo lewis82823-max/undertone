@@ -1,0 +1,7 @@
+{
+  "appId": "com.kingside.chess",
+  "appName": "Kingside",
+  "webDir": ".",
+  "server": { "iosScheme": "kingside" },
+  "ios": { "contentInset": "always", "backgroundColor": "#0d0f14" }
+}
