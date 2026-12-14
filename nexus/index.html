@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<title>Nexus Chess — The Grandmaster Platform</title>
+<meta name="description" content="Nexus Chess — a premium on-device chess platform: play Stockfish, learn openings, study the grandmasters, train tactics and analyse your games.">
+<meta name="theme-color" content="#07080b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500..700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="loader"><div class="load-wrap">
+  <div class="load-mark"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l4 5 5-7 5 7 4-5-2 13H5z"/><path d="M5 20h14"/></svg></span></div>
+  <div class="load-title">NEXUS CHESS</div>
+  <div class="load-bar"><i></i></div>
+</div></div>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+  <linearGradient id="goldgrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f0d69a"/><stop offset="1" stop-color="#a9823a"/></linearGradient>
+</defs></svg>
+
+<div id="app"></div>
+<div id="modalRoot"></div>
+<div id="toast"></div>
+
+<!-- engine + data -->
+<script src="js/icons.js"></script>
+<script src="js/chess.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/glicko.js"></script>
+<script src="js/store.js"></script>
+<script src="js/puzzlepack.js"></script>
+<script src="js/data-openings.js"></script>
+<script src="js/data-masters.js"></script>
+<script src="js/data-content.js"></script>
+<script src="js/data-courses.js"></script>
+<script src="js/pgn.js"></script>
+<script src="js/coach.js"></script>
+<script src="js/board.js"></script>
+<!-- app core + views -->
+<script src="js/app-core.js"></script>
+<script src="js/view-dashboard.js"></script>
+<script src="js/view-play.js"></script>
+<script src="js/view-openings.js"></script>
+<script src="js/view-masters.js"></script>
+<script src="js/view-coach.js"></script>
+<script src="js/view-tactics.js"></script>
+<script src="js/view-academy.js"></script>
+<script src="js/view-profile.js"></script>
+<script src="js/view-owner.js"></script>
+<script>
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+</script>
+</body>
+</html>
