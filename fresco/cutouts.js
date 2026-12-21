@@ -1,30 +1,50 @@
 // The art. zone: where a piece likes to sit; size: long side over sqrt(photo area);
 // faces: which way it looks; turn: random tilt in degrees; crop: cut off at the bottom, so it sits on the edge.
+const WM = 'Wikimedia Commons. Background removed.', MLN = `Photo by Marie-Lan Nguyen, ${WM}`;
 const CUTOUTS = [
-  {id: 'adam', name: "Adam's hand", zone: 'sky', size: .6, credit: 'Michelangelo, The Creation of Adam, about 1512. Public domain.'},
-  {id: 'god', name: "God's hand", zone: 'sky', size: .55, credit: 'Michelangelo, The Creation of Adam, about 1512. Public domain.'},
-  {id: 'sun', name: 'Gilded sun', zone: 'sky', size: .3, turn: 12, credit: 'Made for this app.'},
-  {id: 'moon', name: 'Full moon', zone: 'sky', size: .3, credit: 'Photo by Gregory H. Revera, Wikimedia Commons, CC BY-SA 3.0. Background removed.'},
-  {id: 'angel', name: 'Falling angel', zone: 'float', size: .42, turn: 10, credit: 'Gustave Doré, engraving for Paradise Lost, 1866. Public domain.'},
-  {id: 'david', name: 'David', zone: 'ground', size: .5, crop: true, faces: 'right', credit: 'Sculpture by Michelangelo, 1504. Photo by Commonists, Wikimedia Commons. Background removed.'},
-  {id: 'nike', name: 'Winged Victory', zone: 'ground', size: .6, faces: 'left', credit: 'Greek marble, about 190 BC, Louvre. Photo by Marie-Lan Nguyen, public domain.'},
-  {id: 'rider', name: 'Rearing rider', zone: 'ground', size: .55, faces: 'left', credit: 'Jacques-Louis David, Napoleon Crossing the Alps, 1801. Public domain.'},
-  {id: 'horse', name: 'Whistlejacket', zone: 'ground', size: .55, faces: 'right', credit: 'George Stubbs, Whistlejacket, about 1762. Public domain.'},
-  {id: 'pearl', name: 'Pearl earring', zone: 'ground', size: .55, crop: true, faces: 'left', credit: 'Johannes Vermeer, Girl with a Pearl Earring, about 1665. Public domain.'},
-  {id: 'wanderer', name: 'Wanderer', zone: 'ground', size: .5, crop: true, credit: 'Caspar David Friedrich, Wanderer above the Sea of Fog, about 1818. Public domain.'},
-  {id: 'cherubs', name: 'Two cherubs', zone: 'ground', size: .5, crop: true, credit: 'Raphael, Sistine Madonna, 1512. Public domain.'},
-  {id: 'hare', name: 'Young hare', zone: 'ground', size: .32, faces: 'right', credit: 'Albrecht Dürer, Young Hare, 1502. Public domain.'},
+  {id: 'adam', name: 'Reaching hand', kind: 'sky', zone: 'sky', size: .6, credit: 'Michelangelo, The Creation of Adam, about 1512. Public domain.'},
+  {id: 'god', name: 'Pointing hand', kind: 'sky', zone: 'sky', size: .55, credit: 'Michelangelo, The Creation of Adam, about 1512. Public domain.'},
+  {id: 'sun', name: 'Sun of Helios', kind: 'sky', zone: 'sky', size: .3, turn: 12, credit: 'Made for this app.'},
+  {id: 'moon', name: 'Moon of Selene', kind: 'sky', zone: 'sky', size: .28, credit: `Photo by Gregory H. Revera, CC BY-SA 3.0, ${WM}`},
+  {id: 'icarus', name: 'Falling Icarus', kind: 'sky', zone: 'sky', size: .5, turn: 8, credit: 'Jacob Peter Gowy, The Fall of Icarus, about 1636. Public domain.'},
+  {id: 'parthenon', name: 'Parthenon', kind: 'sky', zone: 'horizon', size: .55, credit: `Photo of the Parthenon, Athens, ${WM}`},
+  {id: 'smyrna', name: 'Zeus', kind: 'god', zone: 'ground', size: .72, credit: `Zeus of Smyrna, Louvre. ${MLN}`},
+  {id: 'zeus', name: 'Zeus, bust', kind: 'god', zone: 'ground', size: .5, crop: true, credit: `Zeus of Otricoli, Vatican. ${MLN}`},
+  {id: 'athena', name: 'Athena', kind: 'god', zone: 'ground', size: .72, faces: 'left', credit: `Mattei Athena, Louvre. ${MLN}`},
+  {id: 'artemis', name: 'Artemis', kind: 'god', zone: 'ground', size: .7, faces: 'right', credit: `Diana of Versailles, after Leochares, Louvre. Photo from ${WM}`},
+  {id: 'hera', name: 'Hera', kind: 'god', zone: 'ground', size: .7, faces: 'right', credit: `Hera Campana, Louvre. ${MLN}`},
+  {id: 'demeter', name: 'Demeter', kind: 'god', zone: 'ground', size: .7, credit: `Demeter, Palazzo Altemps. ${MLN}`},
+  {id: 'nike', name: 'Nike', kind: 'god', zone: 'ground', size: .7, faces: 'left', credit: `Winged Victory of Samothrace, about 190 BC, Louvre. ${MLN}`},
+  {id: 'hermes', name: 'Hermes', kind: 'god', zone: 'ground', size: .5, crop: true, credit: `Hermes Ingenui, Vatican. ${MLN}`},
+  {id: 'dionysus', name: 'Dionysus', kind: 'god', zone: 'ground', size: .5, crop: true, credit: `Dionysus, Louvre. ${MLN}`},
+  {id: 'lycian', name: 'Apollo', kind: 'god', zone: 'ground', size: .5, crop: true, credit: `Lycian Apollo, Louvre. Photo from ${WM}`},
+  {id: 'heracles', name: 'Heracles', kind: 'hero', zone: 'ground', size: .5, crop: true, credit: `Farnese Hercules, Naples. ${MLN}`},
+  {id: 'atlas', name: 'Atlas', kind: 'hero', zone: 'ground', size: .5, crop: true, credit: `Farnese Atlas, Naples. Photo from ${WM}`},
+  {id: 'disco', name: 'Discus thrower', kind: 'hero', zone: 'ground', size: .66, faces: 'right', credit: `Discobolus, after Myron, Rome. Photo from ${WM}`},
+  {id: 'ganymede', name: 'Ganymede', kind: 'hero', zone: 'ground', size: .45, crop: true, faces: 'right', credit: `Ganymede, Louvre. ${MLN}`},
+  {id: 'pericles', name: 'Pericles', kind: 'hero', zone: 'ground', size: .48, crop: true, credit: `Pericles, Vatican. Photo from ${WM}`},
+  {id: 'david', name: 'David', kind: 'hero', zone: 'ground', size: .5, crop: true, faces: 'right', credit: `Michelangelo, David, 1504. Photo by Commonists, ${WM}`},
+  {id: 'philos', name: 'Plato and Aristotle', kind: 'mind', zone: 'ground', size: .7, credit: 'Raphael, The School of Athens, 1511. Public domain.'},
+  {id: 'socratesb', name: 'Socrates', kind: 'mind', zone: 'ground', size: .42, crop: true, credit: `Socrates, Louvre. Photo from ${WM}`},
+  {id: 'platob', name: 'Plato', kind: 'mind', zone: 'ground', size: .4, crop: true, credit: `Plato, after Silanion, Capitoline Museums. ${MLN}`},
+  {id: 'aristotle', name: 'Aristotle', kind: 'mind', zone: 'ground', size: .48, crop: true, credit: `Aristotle, after Lysippos, Palazzo Altemps. ${MLN}`},
+  {id: 'homer', name: 'Homer', kind: 'mind', zone: 'ground', size: .4, crop: true, credit: `Homer, British Museum. Photo from ${WM}`},
+  {id: 'epicurus', name: 'Epicurus', kind: 'mind', zone: 'ground', size: .42, crop: true, credit: `Epicurus. Photo from ${WM}`},
 ].map(c => ({...c, src: `cutouts/${c.id}.webp`}));
-// Each recipe is one arrangement. tip = how far down each hand its fingertip is.
+const GROUPS = {Gods: 'god', Heroes: 'hero', Thinkers: 'mind', 'Sky and temple': 'sky'};
+// Each recipe is one arrangement; any draws a random piece of that kind. tip = how far down each hand its fingertip is.
 const HANDS = {pair: ['adam', 'god'], tip: [.697, .4]};
 const RECIPES = [
-  [HANDS, {id: 'david', s: .5}],
-  [{id: 'sun', s: .32}, {id: 'angel', s: .42}],
-  [{id: 'sun', s: .28}, {id: 'horse', s: .55}, {id: 'hare', s: .2}],
-  [{id: 'moon', s: .34}, {id: 'wanderer', s: .5}],
-  [HANDS, {id: 'cherubs', s: .5}],
-  [{id: 'moon', s: .24}, {id: 'rider', s: .58}],
-  [{id: 'sun', s: .3}, {id: 'nike', s: .62}],
-  [{id: 'moon', s: .3}, {id: 'pearl', s: .55}, {id: 'angel', s: .26}],
+  [HANDS, {id: 'david'}],
+  [{id: 'sun'}, {id: 'icarus'}],
+  [{id: 'parthenon'}, {id: 'sun', s: .24}, {any: 'god'}],
+  [{id: 'moon'}, {any: 'hero'}],
+  [HANDS, {any: 'god'}],
+  [{id: 'sun'}, {id: 'nike'}],
+  [{id: 'parthenon'}, {id: 'philos'}],
+  [{id: 'moon'}, {id: 'atlas'}],
+  [{id: 'icarus', s: .42}, {any: 'mind'}],
 ];
+// Added in this order as the amount goes up.
+const EXTRAS = [{any: 'god', k: .9}, {any: 'hero', k: .85}, {any: 'god', k: .85}, {any: 'god', k: .8}, {any: 'mind', k: .8}];
 const SAMPLE = {src: 'sample.jpg', recipe: 0};
