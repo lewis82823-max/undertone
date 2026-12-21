@@ -51,8 +51,8 @@ function findFaces(photo) {
   x.drawImage(photo, 0, 0, W, H);
   const d = x.getImageData(0, 0, W, H).data, g = new Uint8Array(W * H);
   for (let i = 0; i < g.length; i++) g[i] = .3 * d[i * 4] + .59 * d[i * 4 + 1] + .11 * d[i * 4 + 2];
-  const hits = pico.cluster_detections(pico.run_cascade({pixels: g, nrows: H, ncols: W, ldim: W}, finder, {shiftfactor: .1, minsize: 22, maxsize: 600, scalefactor: 1.1}), .2);
-  return hits.filter(h => h[3] > 9).map(([r, q, s]) => ({x: q / W, y: r / H, w: s / W, h: s * 1.15 / H}));
+  const hits = pico.cluster_detections(pico.run_cascade({pixels: g, nrows: H, ncols: W, ldim: W}, finder, {shiftfactor: .07, minsize: 20, maxsize: 600, scalefactor: 1.07}), .2);
+  return hits.filter(h => h[3] > 8).map(([r, q, s]) => ({x: q / W, y: r / H, w: s / W, h: s * 1.15 / H}));
 }
 
 // ---------- reading the photo: where is it empty, where is the sky ----------
