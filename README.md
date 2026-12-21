@@ -12,6 +12,8 @@ Also in this repo: **Falcons Watch**, which tells you when Team Falcons play Cou
 
 Also in this repo: **Hatch**, idea agents that build you new TikTok account concepts, at https://lewis82823-max.github.io/undertone/hatch/ (source in `hatch/`). Pick a category, vibe or "faceless only" and five idea agents each return a full concept: a generated profile picture (download as PNG), username ideas, a bio, content pillars, the first 9 videos to post, a posting cadence and why the niche works. Save the ones you like. It runs entirely in your browser with no keys and no server.
 
+Also in this repo: **Fresco**, a photo collage maker, at https://lewis82823-max.github.io/undertone/fresco/ (source in `fresco/`). Add your photos and it finds the empty parts of each one, drops in cutouts from classical paintings, engravings and sculpture, and grades the colours. Shuffle for a new arrangement, drag, pinch, flip and layer pieces, cut out your own, then save. Photos never leave the browser. Art sources are listed in the app's Credits tab.
+
 Also in this repo: **The Dark Side**, a free OSINT workstation, at https://lewis82823-max.github.io/undertone/darkside/ (source in `darkside/`). It has a field-manual design (IBM Plex, ruled lines, one signal colour), a left navigation rail, and a command palette (Ctrl K / ⌘K) that jumps to any section, tool, action or directory entry.
 
 - **Home**: an operations dashboard with a single investigate box, quick starts, your current case, recent investigations and stats.
