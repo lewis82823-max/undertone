@@ -1,0 +1,121 @@
+# Builds the relay (undertone-server) for Oracle Linux 9 / RHEL 9 on x86_64, inside
+# an oraclelinux:9 container so it links against the same glibc as the server, and
+# publishes it on the "relay-latest" pre-release so a small server can download it
+# instead of compiling (compiling needs far more than 1 GB of RAM).
+#
+# On the server:
+#   (x86_64 or aarch64, matching `uname -m`)
+#   curl -LO https://github.com/<owner>/<repo>/releases/download/relay-latest/undertone-server-x86_64-el9
+#   curl -LO https://github.com/<owner>/<repo>/releases/download/relay-latest/undertone-server-x86_64-el9.sha256
+#   sha256sum -c undertone-server-x86_64-el9.sha256
+
+name: Build relay (Oracle Linux 9 x86_64)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "server/**"
+      - "core/**"
+      - "transport/**"
+      - "bot/**"
+      - ".github/workflows/build-relay.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-relay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # x86_64 for Oracle's AMD micro VMs, aarch64 for the (free) Ampere A1 VMs.
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: oraclelinux:9
+      # The relay refuses to start unless it can lock its memory (mlockall), and the
+      # black-box tests read its memory through /proc. Docker allows neither by default.
+      options: --cap-add=IPC_LOCK --cap-add=SYS_PTRACE --ulimit memlock=-1:-1
+    timeout-minutes: 60
+    steps:
+      - name: Build tools
+        run: dnf install -y gcc make perl-core git tar xz findutils
+
+      - name: Check out
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Test and build the relay
+        working-directory: server
+        run: |
+          # Debug build for tests: the memory-inspection flag the black-box tests
+          # need is compiled out of release builds on purpose.
+          cargo test
+          cargo build --release
+          mkdir -p ../out
+          cp target/release/undertone-server ../out/undertone-server-${{ matrix.arch }}-el9
+          cd ../out
+          sha256sum undertone-server-${{ matrix.arch }}-el9 > undertone-server-${{ matrix.arch }}-el9.sha256
+          cat undertone-server-${{ matrix.arch }}-el9.sha256
+          ldd undertone-server-${{ matrix.arch }}-el9 || true
+
+      - name: Test and build the test bot
+        working-directory: bot
+        run: |
+          cargo test
+          cargo build --release
+          cp target/release/undertone-bot ../out/undertone-bot-${{ matrix.arch }}-el9
+          cd ../out
+          sha256sum undertone-bot-${{ matrix.arch }}-el9 > undertone-bot-${{ matrix.arch }}-el9.sha256
+          cat undertone-bot-${{ matrix.arch }}-el9.sha256
+
+      - name: Upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: relay-el9-${{ matrix.arch }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: relay-el9-*
+          merge-multiple: true
+          path: out
+
+      - name: Publish to the relay-latest pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          notes="Relay and test bot for Oracle Linux 9 / RHEL 9, x86_64 (AMD/Intel) and aarch64 (Ampere), built from ${SHA}. Check: sha256sum -c <file>.sha256"
+          if gh release view relay-latest -R "$REPO" >/dev/null 2>&1; then
+            gh release edit relay-latest -R "$REPO" --notes "$notes"
+          else
+            gh release create relay-latest -R "$REPO" --prerelease --title "Relay (latest build)" --notes "$notes" --target "$SHA"
+          fi
+          gh release upload relay-latest -R "$REPO" --clobber out/*
+          echo "### Relay published" >> "$GITHUB_STEP_SUMMARY"
+          cat out/*.sha256 | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"

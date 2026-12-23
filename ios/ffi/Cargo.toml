@@ -1,0 +1,61 @@
+[package]
+name = "undertone_ffi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+description = "Swift bridge (UniFFI) for the Undertone core, storage and Tor transport"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "lib"]
+name = "undertone_ffi"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+undertone_core = { path = "../../core" }
+undertone_transport = { path = "../../transport" }
+uniffi = "0.33"
+p256 = { version = "0.13", features = ["ecdh"] }
+aes-gcm = "0.10"
+hkdf = "0.12"
+sha2 = "0.10"
+rand_core = { version = "0.6", features = ["getrandom"] }
+zeroize = "1.8"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+thiserror = "2"
+ed25519-dalek = "2"
+
+[dev-dependencies]
+tempfile = "3"
+undertone_core = { path = "../../core", features = ["insecure-software-keystore"] }
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+overflow-checks = true
+# Unwind, not abort: a panic in a background task (Tor, fetching) must not
+# close the app. UniFFI turns panics in exported calls into errors, and the
+# engine records the panic message (Settings shows it).
+panic = "unwind"
+lto = true
+codegen-units = 1
+strip = "symbols"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# sysinfo 0.38.x (required by Arti 0.48) doesn't compile for iOS. Patched copy:
+# one function returns None on iOS. See vendor/sysinfo/UNDERTONE-PATCH.md.
+[patch.crates-io]
+sysinfo = { path = "../vendor/sysinfo" }
